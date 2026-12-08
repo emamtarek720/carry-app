@@ -447,8 +447,10 @@ function drawDataForm(rows, canW) {
     const [kind, src] = t.split(':'), items = kind === 'select' ? LISTS[src].map(x => [x, x]) : S.ref[src].map(x => [x.id, x.name]);
     return '<div class="fld">' + lab + '<select id="' + id + '">' + (req ? '' : opt('', '—', val(k) === '')) + items.map(([a, b]) => opt(a, b, String(val(k)) === String(a))).join('') + '</select></div>';
   }).join('') + (S.ent === 'stages' ? '<p class="hint">بعد الحفظ الترتيب بيزيد لوحده، فتقدر تكتب مراحل الخط ورا بعض بسرعة. آخر رقم ترتيب في الموديل هو المرحلة اللي بيتحسب منها المنتج المنتهي.</p>' : '') +
-    '<div class="acts"><button id="dSave">' + (r ? 'حفظ التعديل' : 'إضافة') + '</button>' + (r ? '<button class="ghost" id="dCancel">إلغاء</button>' : '') + '</div>';
+    '<div class="acts"><button id="dSave">' + (r ? 'حفظ التعديل' : 'إضافة') + '</button>' + (r ? '<button class="ghost" id="dCancel">إلغاء</button>' : '') + '</div>' +
+    (!r && e.byModel ? bulkHtml() : '');
   if (r) $('dCancel').onclick = () => { S.edit = null; drawData(); };
+  if (!r && e.byModel) bindBulk(rows);
   $('dSave').onclick = async () => {
     const p = {};
     for (const [k, l, t, req, flag] of e.f) {
@@ -468,6 +470,56 @@ function drawDataForm(rows, canW) {
     if (e.byModel && p.model_id !== undefined) S.entModel = p.model_id || '';
     S.edit = null; await loadRef(); drawData();
     const first = $('dForm').querySelector('input[type=text]'); if (first && !r) first.focus();
+  };
+}
+
+
+// bulk add: one line per stage (name | dept | price) or per material (name | qty | unit), saved together (all or nothing)
+function bulkHtml() {
+  const st = S.ent === 'stages', m = byId(S.ref.models, S.entModel);
+  return '<details class="box" style="margin-top:16px;background:var(--bg)"' + (S.bulkOpen ? ' open' : '') + ' id="bWrap"><summary style="font-weight:700;cursor:pointer;min-height:32px">' +
+    (st ? 'إضافة مراحل كتير مرة واحدة' : 'إضافة لوازم كتير مرة واحدة') + '</summary>' +
+    '<p class="hint">للموديل: <b>' + esc(m ? m.name : 'مراحل مش مربوطة بموديل') + '</b> (غيّره من القايمة في الناحية التانية). ' +
+    (st ? 'سطر لكل مرحلة: الاسم | القسم | السعر. القسم والسعر اختياري، والأقسام: ' + esc(DEPTS.join('، ')) + '. الترتيب بيكمل بعد آخر مرحلة.' : 'سطر لكل لازمة: الاسم | الكمية للقطعة | الوحدة. الكمية والوحدة اختياري.') + '</p>' +
+    '<textarea id="bTxt" rows="8" placeholder="' + esc(st ? 'قص الوش | مكنة | 1.5\nتركيب السوستة | مكنة | 2\nتشطيب' : 'سوستة 60 سم | 1 | قطعة\nقماش بطانة | 0.5 | متر') + '"></textarea>' +
+    '<p class="hint" id="bInfo"></p><div class="acts"><button id="bSave">' + (st ? 'إضافة المراحل' : 'إضافة اللوازم') + '</button></div></details>';
+}
+function parseBulk(rows) {
+  const st = S.ent === 'stages', lines = $('bTxt').value.split('\n').map(x => x.trim()).filter(Boolean), out = [], errs = [];
+  let n = rows.reduce((x, s) => Math.max(x, +s.display_order || 0), 0);
+  lines.forEach((ln, i) => {
+    const z = ln.split('|').map(x => x.trim()), name = z[0];
+    if (!name) { errs.push('سطر ' + (i + 1) + ': مفيش اسم'); return; }
+    if (st) {
+      const norm = x => x.replace(/[ة]/g, 'ه').replace(/[أإآ]/g, 'ا').replace(/\s+/g, ' ').trim();
+      const dept = z[1] ? (DEPTS.find(d => norm(d) === norm(z[1])) || z[1]) : null, price = z[2] ? Number(z[2].replace(',', '.')) : 0;
+      if (dept && !DEPTS.includes(dept)) { errs.push('سطر ' + (i + 1) + ': القسم «' + dept + '» مش من الأقسام'); return; }
+      if (isNaN(price) || price < 0) { errs.push('سطر ' + (i + 1) + ': السعر مش رقم'); return; }
+      out.push({model_id: S.entModel || null, display_order: ++n, name, dept, price_per_piece: price});
+    } else {
+      const q = z[1] ? Number(z[1].replace(',', '.')) : 0;
+      if (isNaN(q) || q < 0) { errs.push('سطر ' + (i + 1) + ': الكمية مش رقم'); return; }
+      out.push({model_id: S.entModel, name, quantity_per_piece: q, unit: z[2] || 'قطعة'});
+    }
+  });
+  return {out, errs};
+}
+function bindBulk(rows) {
+  const w = $('bWrap'); if (!w) return;
+  w.ontoggle = () => { S.bulkOpen = w.open; };
+  const info = () => { const {out, errs} = parseBulk(rows); $('bInfo').textContent = errs.length ? errs.join(' · ') : out.length ? out.length + (S.ent === 'stages' ? ' مرحلة جاهزة للإضافة' + (out[0].display_order ? ' (من رقم ' + out[0].display_order + ' لـ ' + out[out.length - 1].display_order + ')' : '') : ' لازمة جاهزة للإضافة') : ''; $('bInfo').style.color = errs.length ? 'var(--bad)' : ''; };
+  $('bTxt').oninput = info;
+  $('bSave').onclick = async () => {
+    if (S.ent === 'materials' && !S.entModel) return toast('اختار الموديل الأول.', true);
+    const {out, errs} = parseBulk(rows);
+    if (errs.length) return toast('صلّح الأسطر دي الأول: ' + errs.join(' · '), true);
+    if (!out.length) return toast('اكتب سطر واحد على الأقل.', true);
+    $('bSave').disabled = true;
+    const {data, error} = await sb.from(S.ent).insert(out).select('id');
+    $('bSave').disabled = false;
+    if (error) return bad(error);
+    toast('اتضاف ' + data.length + (S.ent === 'stages' ? ' مرحلة.' : ' لازمة.'));
+    S.bulkOpen = false; await loadRef(); drawData();
   };
 }
 
