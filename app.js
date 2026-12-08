@@ -81,9 +81,9 @@ async function loadRef() {
     sb.from('workers').select('id,code,name,dept,hourly_rate,active_status').order('code'),
     sb.from('models').select('id,code,name,price_per_piece,client_id').order('name'),
     sb.from('stages').select('id,name,display_order,model_id,price_per_piece,dept').order('display_order'),
-    sb.from('clients').select('id,name').order('name'),
+    sb.from('clients').select('id,name,phone,notes').order('name'),
     sb.from('orders').select('*').order('order_no', {ascending: false}),
-    sb.from('materials').select('id,model_id,name,quantity_per_piece,unit').order('name')
+    sb.from('materials').select('id,model_id,name,quantity_per_piece,unit,notes').order('name')
   ]);
   const e = r.find(x => x.error); if (e) throw e.error;
   [S.ref.workers, S.ref.models, S.ref.stages, S.ref.clients, S.ref.orders, S.ref.materials] = r.map(x => x.data);
@@ -376,8 +376,103 @@ function drawOrder(o) {
   };
 }
 
+
+// ---------- view: master data (workers, stages, models, materials, clients) ----------
+const DEPTS = ['مكنة', 'تشطيب وجودة', 'بنك', 'إدارة'];
+// field: [key, label, type, required, flag]; type: text | number | select:<list> | ref:<refList>; flag 'money' = hidden from roles without money
+const ENT = {
+  workers: {t: 'العمال', one: 'عامل', w: ['owner', 'accountant'], d: ['owner', 'accountant'],
+    f: [['code', 'الكود', 'text'], ['name', 'الاسم', 'text', 1], ['dept', 'القسم', 'select:DEPTS'], ['hourly_rate', 'سعر الساعة (جنيه)', 'number', 1, 'money'], ['active_status', 'الحالة', 'select:ACTIVE', 1]],
+    title: r => wName(r), sub: r => [r.dept, r.active_status].filter(Boolean).join(' · '), num: r => can('money') ? fmt(r.hourly_rate) + ' ج/ساعة' : ''},
+  stages: {t: 'المراحل', one: 'مرحلة', w: ['owner', 'supervisor'], d: ['owner'], byModel: 1,
+    f: [['model_id', 'الموديل', 'ref:models'], ['display_order', 'الترتيب في الخط', 'number', 1], ['name', 'اسم المرحلة', 'text', 1], ['dept', 'القسم', 'select:DEPTS'], ['price_per_piece', 'سعر المرحلة للقطعة (جنيه)', 'number']],
+    title: r => (r.display_order ? r.display_order + '. ' : '') + r.name, sub: r => r.dept || '', num: r => +r.price_per_piece ? fmt(r.price_per_piece) + ' ج/قطعة' : ''},
+  models: {t: 'الموديلات', one: 'موديل', w: ['owner'], d: ['owner'],
+    f: [['code', 'كود الموديل', 'text'], ['name', 'اسم الموديل', 'text', 1], ['client_id', 'العميل', 'ref:clients'], ['price_per_piece', 'سعر التصنيع للقطعة (جنيه)', 'number', 1, 'money']],
+    title: r => r.name + (r.code ? ' (' + r.code + ')' : ''), sub: r => ((byId(S.ref.clients, r.client_id) || {}).name || '') + ' · ' + S.ref.stages.filter(s => s.model_id === r.id).length + ' مرحلة · ' + S.ref.materials.filter(m => m.model_id === r.id).length + ' لوازم', num: r => can('money') ? fmt(r.price_per_piece) + ' ج' : ''},
+  materials: {t: 'لوازم الموديل', one: 'لازمة', w: ['owner', 'supervisor'], d: ['owner'], byModel: 1,
+    f: [['model_id', 'الموديل', 'ref:models', 1], ['name', 'اسم الخامة / اللازمة', 'text', 1], ['quantity_per_piece', 'الكمية للقطعة الواحدة', 'number', 1], ['unit', 'الوحدة (متر، قطعة، سم…)', 'text'], ['notes', 'ملاحظات', 'text']],
+    title: r => r.name, sub: r => r.notes || '', num: r => fmt(r.quantity_per_piece, 4) + ' ' + (r.unit || '')},
+  clients: {t: 'العملاء', one: 'عميل', w: ['owner', 'accountant'], d: ['owner', 'accountant'],
+    f: [['name', 'اسم العميل', 'text', 1], ['phone', 'التليفون', 'text'], ['notes', 'ملاحظات', 'text']],
+    title: r => r.name, sub: r => [r.phone, r.notes].filter(Boolean).join(' · '), num: () => ''}
+};
+const LISTS = {DEPTS, ACTIVE: ['شغال', 'متوقف']};
+if (!S.ent) S.ent = 'workers';
+async function vData() {
+  const v = $('view');
+  v.innerHTML = '<div class="head"><h1>البيانات الأساسية</h1></div><div class="seg" role="group" aria-label="النوع">' +
+    Object.keys(ENT).map(k => '<button data-e="' + k + '" aria-pressed="' + (S.ent === k) + '">' + esc(ENT[k].t) + '</button>').join('') + '</div>' +
+    '<div class="split"><section class="box form" id="dForm"></section><section class="box"><div id="dList"><p class="mute">بيحمّل…</p></div></section></div>';
+  v.querySelectorAll('[data-e]').forEach(b => b.onclick = () => { S.ent = b.dataset.e; S.edit = null; vData(); });
+  try { await loadRef(); } catch (e) { $('dList').textContent = errMsg(e); return; }
+  if (S.view !== 'data') return;
+  drawData();
+}
+function drawData() {
+  const e = ENT[S.ent], canW = e.w.includes(S.role), canD = e.d.includes(S.role);
+  if (e.byModel && (S.entModel === undefined || (S.entModel && !byId(S.ref.models, S.entModel)))) S.entModel = (S.ref.models[0] || {}).id || '';
+  let rows = S.ref[S.ent].slice();
+  if (e.byModel) rows = rows.filter(r => (r.model_id || '') === (S.entModel || ''));
+  if (S.ent === 'stages') rows.sort((a, b) => (a.display_order || 0) - (b.display_order || 0));
+  let h = '<div class="head" style="margin-bottom:8px"><h2>' + esc(e.t) + ' <span class="mute" style="font-size:15px">(' + rows.length + ')</span></h2></div>';
+  if (e.byModel) h += '<div class="fld" style="margin-top:0;margin-bottom:10px"><label for="dM">الموديل</label><select id="dM">' + S.ref.models.map(m => opt(m.id, m.name + (m.code ? ' (' + m.code + ')' : ''), m.id === S.entModel)).join('') +
+    (S.ent === 'stages' ? opt('', 'مراحل مش مربوطة بموديل', S.entModel === '') : '') + '</select></div>';
+  h += rows.length ? '<div class="tw"><table><tbody>' + rows.map(r => '<tr' + (r.id === S.edit ? ' class="sel"' : '') + '><td><b>' + esc(e.title(r)) + '</b>' + (e.sub(r) ? '<div class="mute" style="font-size:14px">' + esc(e.sub(r)) + '</div>' : '') + '</td>' +
+    '<td class="n">' + esc(e.num(r)) + '</td><td class="a">' + (canW ? '<button class="ghost sm" data-ed="' + esc(r.id) + '">تعديل</button> ' : '') + (canD ? '<button class="danger sm" data-del="' + esc(r.id) + '">حذف</button>' : '') + '</td></tr>').join('') + '</tbody></table></div>'
+    : '<div class="empty">لسه مفيش ' + esc(e.t) + (e.byModel ? ' للموديل ده' : '') + '.</div>';
+  $('dList').innerHTML = h;
+  if ($('dM')) $('dM').onchange = () => { S.entModel = $('dM').value; S.edit = null; drawData(); };
+  $('dList').querySelectorAll('[data-ed]').forEach(b => b.onclick = () => { S.edit = b.dataset.ed; drawData(); $('dForm').scrollIntoView({behavior: 'smooth', block: 'start'}); });
+  $('dList').querySelectorAll('[data-del]').forEach(b => armDelete(b, async () => { if (await del(S.ent, b.dataset.del)) { if (S.edit === b.dataset.del) S.edit = null; await loadRef(); drawData(); } }));
+  drawDataForm(rows, canW);
+}
+function drawDataForm(rows, canW) {
+  const e = ENT[S.ent], f = $('dForm');
+  if (!canW) { f.innerHTML = '<h2>' + esc(e.t) + '</h2><p class="hint">دورك يشوف ' + esc(e.t) + ' بس، من غير إضافة أو تعديل.</p>'; return; }
+  const r = S.edit ? byId(S.ref[S.ent], S.edit) : null;
+  const money = can('money');
+  const defs = {};
+  if (!r) {
+    if (e.byModel) defs.model_id = S.entModel || '';
+    if (S.ent === 'stages') defs.display_order = rows.reduce((x, s) => Math.max(x, +s.display_order || 0), 0) + 1;
+    if (S.ent === 'workers') defs.active_status = 'شغال';
+    if (S.ent === 'materials') defs.unit = 'قطعة';
+  }
+  const val = k => r ? (r[k] ?? '') : (defs[k] ?? '');
+  f.innerHTML = '<h2>' + (r ? 'تعديل ' + esc(e.one) : 'إضافة ' + esc(e.one)) + '</h2>' + e.f.filter(x => x[4] !== 'money' || money).map(([k, l, t, req]) => {
+    const id = 'x_' + k, lab = '<label for="' + id + '">' + esc(l) + (req ? ' *' : '') + '</label>';
+    if (t === 'text') return '<div class="fld">' + lab + '<input type="text" id="' + id + '" value="' + esc(val(k)) + '"></div>';
+    if (t === 'number') return '<div class="fld">' + lab + '<input type="number" inputmode="decimal" step="any" min="0" id="' + id + '" value="' + esc(val(k)) + '"></div>';
+    const [kind, src] = t.split(':'), items = kind === 'select' ? LISTS[src].map(x => [x, x]) : S.ref[src].map(x => [x.id, x.name]);
+    return '<div class="fld">' + lab + '<select id="' + id + '">' + (req ? '' : opt('', '—', val(k) === '')) + items.map(([a, b]) => opt(a, b, String(val(k)) === String(a))).join('') + '</select></div>';
+  }).join('') + (S.ent === 'stages' ? '<p class="hint">بعد الحفظ الترتيب بيزيد لوحده، فتقدر تكتب مراحل الخط ورا بعض بسرعة. آخر رقم ترتيب في الموديل هو المرحلة اللي بيتحسب منها المنتج المنتهي.</p>' : '') +
+    '<div class="acts"><button id="dSave">' + (r ? 'حفظ التعديل' : 'إضافة') + '</button>' + (r ? '<button class="ghost" id="dCancel">إلغاء</button>' : '') + '</div>';
+  if (r) $('dCancel').onclick = () => { S.edit = null; drawData(); };
+  $('dSave').onclick = async () => {
+    const p = {};
+    for (const [k, l, t, req, flag] of e.f) {
+      if (flag === 'money' && !money) continue;
+      const raw = $('x_' + k).value.trim();
+      if (req && raw === '') return toast('اكتب ' + l.replace(/ \(.*\)$/, '') + '.', true);
+      p[k] = t === 'number' ? (raw === '' ? 0 : Number(raw)) : (raw === '' ? null : raw);
+      if (t === 'number' && (isNaN(p[k]) || p[k] < 0)) return toast(l + ': رقم مش صحيح.', true);
+    }
+    if (S.ent === 'workers' && p.code && S.ref.workers.some(x => x.id !== (r && r.id) && String(x.code || '').trim() === p.code)) return toast('الكود ' + p.code + ' مستخدم لعامل تاني.', true);
+    $('dSave').disabled = true;
+    const q = r ? sb.from(S.ent).update(p).eq('id', r.id).select('id') : sb.from(S.ent).insert(p).select('id');
+    const {data, error} = await q; $('dSave').disabled = false;
+    if (error) return bad(error);
+    if (!data.length) return toast('مش مسموحلك تعدّل ده بدورك الحالي.', true);
+    toast(r ? 'اتعدّل.' : 'اتضاف ' + (p.name || '') + '.');
+    if (e.byModel && p.model_id !== undefined) S.entModel = p.model_id || '';
+    S.edit = null; await loadRef(); drawData();
+    const first = $('dForm').querySelector('input[type=text]'); if (first && !r) first.focus();
+  };
+}
+
 // ---------- routing + auth ----------
-const VIEWS = {home: vHome, attendance: vAttendance, production: vProduction, orders: vOrders};
+const VIEWS = {home: vHome, attendance: vAttendance, production: vProduction, orders: vOrders, data: vData};
 function route() {
   const v = (location.hash || '#home').slice(1);
   S.view = VIEWS[v] ? v : 'home'; S.edit = null;
