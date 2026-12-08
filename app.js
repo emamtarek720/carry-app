@@ -83,10 +83,11 @@ async function loadRef() {
     sb.from('stages').select('id,name,display_order,model_id,price_per_piece,dept').order('display_order'),
     sb.from('clients').select('id,name,phone,notes').order('name'),
     sb.from('orders').select('*').order('order_no', {ascending: false}),
-    sb.from('materials').select('id,model_id,name,quantity_per_piece,unit,notes').order('name')
+    sb.from('materials').select('id,model_id,name,quantity_per_piece,unit,notes').order('name'),
+    sb.from('assets').select('*').order('name')
   ]);
   const e = r.find(x => x.error); if (e) throw e.error;
-  [S.ref.workers, S.ref.models, S.ref.stages, S.ref.clients, S.ref.orders, S.ref.materials] = r.map(x => x.data);
+  [S.ref.workers, S.ref.models, S.ref.stages, S.ref.clients, S.ref.orders, S.ref.materials, S.ref.assets] = r.map(x => x.data);
 }
 const byId = (list, id) => list.find(x => x.id === id);
 const lastStage = modelId => Math.max(0, ...S.ref.stages.filter(s => s.model_id === modelId).map(s => +s.display_order || 0));
@@ -395,16 +396,22 @@ const ENT = {
     title: r => r.name, sub: r => r.notes || '', num: r => fmt(r.quantity_per_piece, 4) + ' ' + (r.unit || '')},
   clients: {t: 'العملاء', one: 'عميل', w: ['owner', 'accountant'], d: ['owner', 'accountant'],
     f: [['name', 'اسم العميل', 'text', 1], ['phone', 'التليفون', 'text'], ['notes', 'ملاحظات', 'text']],
-    title: r => r.name, sub: r => [r.phone, r.notes].filter(Boolean).join(' · '), num: () => ''}
+    title: r => r.name, sub: r => [r.phone, r.notes].filter(Boolean).join(' · '), num: () => ''},
+  assets: {t: 'الأصول', one: 'أصل', w: ['owner'], d: ['owner'], r: ['owner', 'accountant'],
+    f: [['code', 'كود الأصل', 'text'], ['name', 'اسم الأصل', 'text', 1], ['category', 'النوع', 'select:ACATS'], ['purchase_date', 'تاريخ الشراء', 'date'], ['cost', 'التكلفة (جنيه)', 'number', 0, 'money'], ['status', 'الحالة', 'select:ASTATES'], ['notes', 'المكان / ملاحظات', 'text']],
+    title: r => r.name + (r.code ? ' (' + r.code + ')' : ''), sub: r => [r.category, r.status, r.purchase_date ? 'شراء ' + r.purchase_date : '', r.notes].filter(Boolean).join(' · '), num: r => can('money') ? fmt(r.cost) + ' ج' : ''}
 };
-const LISTS = {DEPTS, ACTIVE: ['شغال', 'متوقف']};
+const LISTS = {DEPTS, ACTIVE: ['شغال', 'متوقف'], ACATS: ['ماكينة', 'قوالب وأدوات', 'أثاث ومكاتب', 'أجهزة', 'مركبات', 'أخرى'], ASTATES: ['شغال', 'صيانة', 'خارج الخدمة', 'مباع']};
+const entVisible = k => k === 'users' ? S.role === 'owner' : (!ENT[k].r || ENT[k].r.includes(S.role));
 if (!S.ent) S.ent = 'workers';
 async function vData() {
   const v = $('view');
   v.innerHTML = '<div class="head"><h1>البيانات الأساسية</h1></div><div class="seg" role="group" aria-label="النوع">' +
-    Object.keys(ENT).map(k => '<button data-e="' + k + '" aria-pressed="' + (S.ent === k) + '">' + esc(ENT[k].t) + '</button>').join('') + '</div>' +
+    Object.keys(ENT).concat('users').filter(entVisible).map(k => '<button data-e="' + k + '" aria-pressed="' + (S.ent === k) + '">' + esc(k === 'users' ? 'المستخدمين' : ENT[k].t) + '</button>').join('') + '</div>' +
     '<div class="split"><section class="box form" id="dForm"></section><section class="box"><div id="dList"><p class="mute">بيحمّل…</p></div></section></div>';
   v.querySelectorAll('[data-e]').forEach(b => b.onclick = () => { S.ent = b.dataset.e; S.edit = null; vData(); });
+  if (!entVisible(S.ent)) S.ent = 'workers';
+  if (S.ent === 'users') return drawUsers();
   try { await loadRef(); } catch (e) { $('dList').textContent = errMsg(e); return; }
   if (S.view !== 'data') return;
   drawData();
@@ -438,12 +445,14 @@ function drawDataForm(rows, canW) {
     if (S.ent === 'stages') defs.display_order = rows.reduce((x, s) => Math.max(x, +s.display_order || 0), 0) + 1;
     if (S.ent === 'workers') defs.active_status = 'شغال';
     if (S.ent === 'materials') defs.unit = 'قطعة';
+    if (S.ent === 'assets') defs.status = 'شغال';
   }
   const val = k => r ? (r[k] ?? '') : (defs[k] ?? '');
   f.innerHTML = '<h2>' + (r ? 'تعديل ' + esc(e.one) : 'إضافة ' + esc(e.one)) + '</h2>' + e.f.filter(x => x[4] !== 'money' || money).map(([k, l, t, req]) => {
     const id = 'x_' + k, lab = '<label for="' + id + '">' + esc(l) + (req ? ' *' : '') + '</label>';
     if (t === 'text') return '<div class="fld">' + lab + '<input type="text" id="' + id + '" value="' + esc(val(k)) + '"></div>';
     if (t === 'number') return '<div class="fld">' + lab + '<input type="number" inputmode="decimal" step="any" min="0" id="' + id + '" value="' + esc(val(k)) + '"></div>';
+    if (t === 'date') return '<div class="fld">' + lab + '<input type="date" id="' + id + '" value="' + esc(val(k)) + '"></div>';
     const [kind, src] = t.split(':'), items = kind === 'select' ? LISTS[src].map(x => [x, x]) : S.ref[src].map(x => [x.id, x.name]);
     return '<div class="fld">' + lab + '<select id="' + id + '">' + (req ? '' : opt('', '—', val(k) === '')) + items.map(([a, b]) => opt(a, b, String(val(k)) === String(a))).join('') + '</select></div>';
   }).join('') + (S.ent === 'stages' ? '<p class="hint">بعد الحفظ الترتيب بيزيد لوحده، فتقدر تكتب مراحل الخط ورا بعض بسرعة. آخر رقم ترتيب في الموديل هو المرحلة اللي بيتحسب منها المنتج المنتهي.</p>' : '') +
@@ -527,7 +536,7 @@ function bindBulk(rows) {
 // ---------- view: money (treasury, payments in, expenses out, deliveries, client accounts, worker balances) ----------
 const ECATS = ['إيجار', 'كهرباء ومياه', 'خامات مساعدة', 'صيانة', 'مواصلات ونقل', 'مرتبات إدارة', 'مستلزمات', 'مرتب مدير مصنع', 'مرتب مدير تشغيل', 'مرتب محاسب', 'مرتب مخزن', 'مرتب عمالة بنك', 'مرتب عمالة مكنة', 'مرتب القصر', 'سلف عمالة', 'أخرى'];
 LISTS.ECATS = ECATS; LISTS.METHODS = ['نقدي', 'تحويل بنكي', 'شيك', 'أخرى'];
-const MSUB = {treasury: 'الخزنة', payments: 'الوارد', expenses: 'الصادر', deliveries: 'التسليمات', clients: 'حسابات العملاء', workers: 'أرصدة العمال'};
+const MSUB = {reports: 'التقارير', treasury: 'الخزنة', payments: 'الوارد', expenses: 'الصادر', deliveries: 'التسليمات', clients: 'حسابات العملاء', workers: 'أرصدة العمال'};
 const KIND = {fac: 'مصروف مصنع', adv: 'مدفوع لعامل', cli: 'على حساب عميل'};
 const xk = r => (r.category === 'سلف عمالة' || r.worker_id) ? 'adv' : (r.client_id ? 'cli' : 'fac');
 const monthRange = () => { const d = new Date(); return {f: ymd(new Date(d.getFullYear(), d.getMonth(), 1)), t: ymd(new Date(d.getFullYear(), d.getMonth() + 1, 0))}; };
@@ -545,10 +554,10 @@ async function vMoney() {
   const v = $('view');
   if (!can('money')) { v.innerHTML = '<h1>الحسابات</h1><p class="mute">دورك مش مسموحله يشوف الحسابات.</p>'; return; }
   if (!S.rg) S.rg = monthRange();
-  if (!S.msub) S.msub = 'treasury';
+  if (!S.msub) S.msub = 'reports';
   v.innerHTML = '<div class="head"><h1>الحسابات</h1></div><div class="seg" role="group" aria-label="الحسابات">' +
     Object.keys(MSUB).map(k => '<button data-m="' + k + '" aria-pressed="' + (S.msub === k) + '">' + esc(MSUB[k]) + '</button>').join('') + '</div>' +
-    (S.msub !== 'clients' ? '<div class="row2" style="max-width:520px;margin-bottom:6px"><div class="fld" style="margin-top:0"><label for="rF">من</label><input type="date" id="rF" value="' + esc(S.rg.f || '') + '"></div>' +
+    (S.msub !== 'clients' && S.msub !== 'reports' ? '<div class="row2" style="max-width:520px;margin-bottom:6px"><div class="fld" style="margin-top:0"><label for="rF">من</label><input type="date" id="rF" value="' + esc(S.rg.f || '') + '"></div>' +
       '<div class="fld" style="margin-top:0"><label for="rT">إلى</label><input type="date" id="rT" value="' + esc(S.rg.t || '') + '"></div></div>' +
       '<div class="seg"><button id="rMonth">الشهر ده</button><button id="rAll">كل الفترات</button></div>' : '') +
     '<div id="mBody"><p class="mute">بيحمّل…</p></div>';
@@ -569,6 +578,7 @@ async function vMoney() {
 function drawMoney() {
   const k = S.msub;
   if (MF[k]) return drawMoneyEntity(k);
+  if (k === 'reports') return drawReports();
   if (k === 'treasury') return drawTreasury();
   if (k === 'clients') return drawClients();
   if (k === 'workers') return drawWorkerBal();
@@ -710,6 +720,111 @@ function drawWorkerBal() {
     '<section class="box"><h2 style="margin-bottom:6px">أرصدة العمال</h2><p class="hint" style="margin-top:0">الأجر = ساعات الحضور × سعر الساعة وقت التسجيل، والسهر جواه بنفس السعر. الرصيد = كل الأجور - كل المدفوع له (سلف ومرتبات) من أول ما بدأ.</p>' +
     table(L, [['العامل', m => m.n], ['ساعات الفترة', m => fmt(m.h), 1], ['سهر', m => m.ot ? fmt(m.ot) : '', 1], ['أجر الفترة', m => money(m.c), 1], ['مدفوع في الفترة', m => money(m.a), 1], ['الرصيد المستحق', m => money(m.all - m.allPaid), 1]],
       {empty: 'لسه مفيش حضور أو مدفوعات للعمال.'}) + '</section>';
+}
+
+
+// ---------- users (owner only): runs through the admin-users server function, which re-checks the caller is an owner ----------
+async function adminCall(body) {
+  const {data, error} = await sb.functions.invoke('admin-users', {body});
+  if (error) { let m = error.message; try { const j = await error.context.json(); if (j && j.error) m = j.error; } catch (e) {} throw new Error(m); }
+  if (data && data.error) throw new Error(data.error);
+  return data;
+}
+const genPass = () => { const a = 'abcdefghjkmnpqrstuvwxyz23456789'; let x = ''; const r = new Uint32Array(10); crypto.getRandomValues(r); r.forEach(n => x += a[n % a.length]); return x; };
+async function drawUsers() {
+  $('dForm').innerHTML = '<h2>إضافة مستخدم</h2><p class="hint">اكتب إيميل الشخص وباسورد مؤقت، واختار دوره. ابعتله الإيميل والباسورد، ويقدر يدخل على طول من نفس اللينك.</p>' +
+    '<div class="fld"><label for="uE">الإيميل *</label><input type="email" id="uE" dir="ltr" autocomplete="off"></div>' +
+    '<div class="fld"><label for="uP">الباسورد * (8 على الأقل)</label><div style="display:flex;gap:8px"><input type="text" id="uP" dir="ltr" autocomplete="off" value="' + genPass() + '"><button class="ghost sm" id="uGen" type="button" style="flex:none">جديد</button></div></div>' +
+    '<div class="fld"><label for="uR">الدور *</label><select id="uR">' + opt('supervisor', ROLES.supervisor) + opt('accountant', ROLES.accountant) + opt('owner', ROLES.owner) + '</select></div>' +
+    '<p class="hint">مشرف الإنتاج: الحضور والإنتاج والمراحل واستلام الخامات، من غير فلوس. المحاسب: الحسابات والحضور والأوامر والعمال. صاحب المصنع: كل حاجة.</p>' +
+    '<div class="acts"><button id="uSave">إضافة المستخدم</button></div><p class="hint" id="uDone"></p>';
+  $('uGen').onclick = () => { $('uP').value = genPass(); };
+  $('uSave').onclick = async () => {
+    const email = $('uE').value.trim(), password = $('uP').value, role = $('uR').value;
+    if (!email || password.length < 8) return toast('اكتب الإيميل وباسورد 8 حروف أو أرقام على الأقل.', true);
+    $('uSave').disabled = true;
+    try { await adminCall({action: 'create', email, password, role});
+      $('uDone').textContent = 'اتعمل الحساب. ابعت للشخص: اللينك ' + location.origin + ' · الإيميل ' + email + ' · الباسورد ' + password;
+      toast('اتضاف ' + email + '.'); $('uE').value = ''; $('uP').value = genPass(); await listUsers();
+    } catch (e) { bad(e); }
+    $('uSave').disabled = false;
+  };
+  await listUsers();
+}
+async function listUsers() {
+  const box = $('dList'); box.innerHTML = '<p class="mute">بيحمّل…</p>';
+  let users;
+  try { users = (await adminCall({action: 'list'})).users; } catch (e) { box.innerHTML = '<p style="color:var(--bad)">' + esc(errMsg(e)) + '</p>'; return; }
+  if (S.view !== 'data' || S.ent !== 'users') return;
+  users.sort((a, b) => (a.email || '').localeCompare(b.email || ''));
+  box.innerHTML = '<h2 style="margin-bottom:8px">المستخدمين <span class="mute" style="font-size:15px">(' + users.length + ')</span></h2><div class="tw"><table><tbody>' + users.map(u =>
+    '<tr><td><b dir="ltr" style="overflow-wrap:anywhere">' + esc(u.email) + '</b>' + (u.me ? ' <span class="chip gray">إنت</span>' : '') +
+    '<div class="mute" style="font-size:13px">' + (u.last_sign_in_at ? 'آخر دخول ' + esc(u.last_sign_in_at.slice(0, 10)) : 'لسه مدخلش') + '</div>' +
+    '<div class="row2" style="margin-top:8px"><select data-role="' + esc(u.id) + '" aria-label="الدور">' + opt('', 'بدون دور (ممنوع يشوف حاجة)', !u.role) + Object.keys(ROLES).map(k => opt(k, ROLES[k], u.role === k)).join('') + '</select>' +
+    '<button class="ghost sm" data-pw="' + esc(u.id) + '">باسورد جديد</button></div><div class="hint" data-pwbox="' + esc(u.id) + '"></div></td>' +
+    '<td class="a">' + (u.me ? '' : '<button class="danger sm" data-udel="' + esc(u.id) + '">حذف</button>') + '</td></tr>').join('') + '</tbody></table></div>' +
+    '<p class="hint">"بدون دور" بيقفل على الشخص من غير ما تمسح حسابه. المسح نهائي.</p>';
+  box.querySelectorAll('[data-role]').forEach(sel => sel.onchange = async () => {
+    try { await adminCall({action: 'set_role', id: sel.dataset.role, role: sel.value || null}); toast('اتغيّر الدور.'); } catch (e) { bad(e); }
+    listUsers();
+  });
+  box.querySelectorAll('[data-pw]').forEach(b => b.onclick = () => {
+    const id = b.dataset.pw, w = box.querySelector('[data-pwbox="' + id + '"]'), np = genPass();
+    w.innerHTML = '<div style="display:flex;gap:8px;margin-top:6px"><input type="text" dir="ltr" value="' + np + '" aria-label="الباسورد الجديد"><button class="sm" style="flex:none">حفظ</button></div>';
+    w.querySelector('button').onclick = async () => { const pw = w.querySelector('input').value;
+      try { await adminCall({action: 'set_password', id, password: pw}); w.textContent = 'اتغيّر الباسورد لـ: ' + pw + ' — ابعته للشخص.'; } catch (e) { bad(e); } };
+  });
+  box.querySelectorAll('[data-udel]').forEach(b => armDelete(b, async () => { try { await adminCall({action: 'delete', id: b.dataset.udel}); toast('اتمسح الحساب.'); listUsers(); } catch (e) { bad(e); } }));
+}
+
+// ---------- reports (inside money): weekly (Saturday to Friday) or monthly, same rules as the first version ----------
+async function drawReports() {
+  if (!S.rp) S.rp = {mode: 'week', ref: today()};
+  const R = S.rp, ref = parseDay(R.ref); let a, z;
+  if (R.mode === 'week') { const s = new Date(ref); s.setDate(ref.getDate() - (ref.getDay() + 1) % 7); const e = new Date(s); e.setDate(s.getDate() + 6); a = ymd(s); z = ymd(e); }
+  else { a = ymd(new Date(ref.getFullYear(), ref.getMonth(), 1)); z = ymd(new Date(ref.getFullYear(), ref.getMonth() + 1, 0)); }
+  const body = $('mBody');
+  body.innerHTML = '<div class="seg"><button data-rm="week" aria-pressed="' + (R.mode === 'week') + '">أسبوعي</button><button data-rm="month" aria-pressed="' + (R.mode === 'month') + '">شهري</button>' +
+    '<button id="rpPrev">→ السابق</button><button id="rpNext">التالي ←</button></div><p class="mute" style="margin:0 0 6px">من <span dir="ltr" class="nw">' + esc(a) + '</span> إلى <span dir="ltr" class="nw">' + esc(z) + '</span>' + (R.mode === 'week' ? ' · الأسبوع من السبت للجمعة' : '') + '</p><div id="rpBody"><p class="mute">بيحمّل…</p></div>';
+  body.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { R.mode = b.dataset.rm; drawReports(); });
+  const mv = n => { const d = parseDay(R.ref); if (R.mode === 'week') d.setDate(d.getDate() + 7 * n); else { d.setDate(1); d.setMonth(d.getMonth() + n); } R.ref = ymd(d); drawReports(); };
+  $('rpPrev').onclick = () => mv(-1); $('rpNext').onclick = () => mv(1);
+  const {data: logs, error} = await sb.from('production_logs').select('work_date,stage_id,model_id,model_name_snapshot,stage_order_snapshot,pieces,rejected,hours,hourly_rate_snapshot').gte('work_date', a).lte('work_date', z);
+  if (S.view !== 'money' || S.msub !== 'reports') return;
+  if (error) { $('rpBody').textContent = errMsg(error); return; }
+  const inP = d => d >= a && d <= z, P = {}, D = {}, C = {}, dd = k => D[k] || (D[k] = {fin: 0, lab: 0, exp: 0, dl: 0, pay: 0});
+  let TL = 0, TF = 0, TJ = 0, TE = 0, TR = 0, TA = 0, TC = 0, LA = 0;
+  logs.forEach(r => {
+    const st = byId(S.ref.stages, r.stage_id), m = (st ? st.model_id : r.model_id) || '', o = st ? (+st.display_order || 0) : (+r.stage_order_snapshot || 0), lb = r.hours * r.hourly_rate_snapshot;
+    const mo = byId(S.ref.models, m), p = P[m] || (P[m] = {n: m ? ((mo || {}).name || r.model_name_snapshot || 'موديل') : 'بدون موديل', pr: mo ? +mo.price_per_piece : 0, fin: 0, rej: 0, lab: 0});
+    p.lab += lb; p.rej += +r.rejected; LA += lb; TJ += +r.rejected; dd(r.work_date);
+    if (o > 0 && m && o === lastStage(m)) { p.fin += +r.pieces; TF += +r.pieces; dd(r.work_date).fin += +r.pieces; }
+  });
+  S.M.attendance.filter(r => inP(r.work_date)).forEach(r => { const c = r.hours * r.hourly_rate_snapshot; TL += c; dd(r.work_date).lab += c; });
+  S.M.expenses.filter(r => inP(r.expense_date)).forEach(r => { const x = xk(r); if (x === 'adv') { TA += +r.amount; return; } if (x === 'cli') { TC += +r.amount; return; }
+    const k = r.category || 'أخرى'; TE += +r.amount; C[k] = (C[k] || 0) + +r.amount; dd(r.expense_date).exp += +r.amount; });
+  Object.values(P).forEach(p => { p.rev = p.fin * p.pr; TR += p.rev; });
+  const dl = S.M.deliveries.filter(r => inP(r.delivery_date)), pm = S.M.payments.filter(r => inP(r.payment_date)), DM = {}, DC = {};
+  let DQ = 0, DA = 0, PA = 0;
+  dl.forEach(r => { DQ += +r.quantity; DA += +r.amount_snapshot; dd(r.delivery_date).dl += +r.quantity;
+    const m = DM[r.model_id] || (DM[r.model_id] = {n: r.model_name_snapshot, q: 0, v: 0}); m.q += +r.quantity; m.v += +r.amount_snapshot;
+    const c = DC[r.client_id] || (DC[r.client_id] = {n: r.client_name_snapshot, q: 0, v: 0}); c.q += +r.quantity; c.v += +r.amount_snapshot; });
+  pm.forEach(r => { PA += +r.amount; dd(r.payment_date).pay += +r.amount; });
+  const NP = TR - TL - TE, NA = DA - TL - TE;
+  if (!Object.keys(D).length) { $('rpBody').innerHTML = '<div class="empty">مفيش بيانات في الفترة دي.</div>'; return; }
+  const k = (v, l, cls) => '<div class="kpi' + (cls ? ' ' + cls : '') + '"><b>' + esc(v) + '</b>' + esc(l) + '</div>';
+  let h = '<div class="kpis">' + k(money(NA), 'صافي الربح الفعلي', NA < 0 ? 'bad' : 'key') + k(money(DA), 'الإيراد الفعلي (تسليمات)') + k(money(TL), 'العمالة (من الحضور)') + k(money(TE), 'مصروفات المصنع') +
+    k(money(NP), 'صافي الربح التقديري', NP < 0 ? 'bad' : '') + k(money(TR), 'الإيراد التقديري (منتهي × السعر)') + k(fmt(TF), 'قطع منتهية') + k(fmt(TJ), 'مرفوض') + k(fmt(DQ), 'قطع مسلّمة') + k(money(PA), 'المحصّل من العملاء') +
+    (TA ? k(money(TA), 'مدفوع لعمال (من الأجور، مش مصروف)') : '') + (TC ? k(money(TC), 'مصروفات على حساب عملاء') : '') + '</div>';
+  if (LA > 0 && TL === 0) h += '<p class="hint" style="color:var(--bad)">تنبيه: فيه إنتاج متسجل في الفترة بس مفيش حضور، فالعمالة صفر والربح مبالغ فيه.</p>';
+  else if (LA > 0) h += '<p class="hint">تكلفة ساعات المراحل المسجّلة ' + esc(money(LA)) + ' مقابل أجور الحضور ' + esc(money(TL)) + ' (الفرق = ساعات حضور من غير تسجيل على مراحل).</p>';
+  h += '<div class="grid"><section class="box"><h2>المنتجات المنتهية</h2>' + table(Object.values(P).sort((x, y) => y.fin - x.fin), [['الموديل', p => p.n], ['منتهي', p => fmt(p.fin), 1], ['مرفوض', p => fmt(p.rej), 1], ['الإيراد', p => p.pr ? money(p.rev) : 'مفيش سعر', 1], ['تكلفة المراحل', p => money(p.lab), 1]]) + '</section>';
+  if (dl.length) h += '<section class="box"><h2>التسليمات حسب الموديل</h2>' + table(Object.values(DM).sort((x, y) => y.q - x.q), [['الموديل', m => m.n], ['الكمية', m => fmt(m.q), 1], ['القيمة', m => money(m.v), 1]]) +
+    '<h3 style="margin-top:14px">حسب العميل</h3>' + table(Object.values(DC).sort((x, y) => y.q - x.q), [['العميل', c => c.n], ['الكمية', c => fmt(c.q), 1], ['القيمة', c => money(c.v), 1]]) + '</section>';
+  if (Object.keys(C).length) h += '<section class="box"><h2>المصروفات حسب البند</h2>' + table(Object.keys(C).sort((x, y) => C[y] - C[x]), [['البند', c => c], ['المبلغ', c => money(C[c]), 1]]) + '</section>';
+  h += '<section class="box"><h2>حسب اليوم</h2>' + table(Object.keys(D).sort(), [['اليوم', d => d, 0, 1], ['منتهي', d => fmt(D[d].fin), 1], ['عمالة', d => money(D[d].lab), 1], ['مصروفات', d => money(D[d].exp), 1], ['مسلّم', d => fmt(D[d].dl), 1], ['محصّل', d => money(D[d].pay), 1]]) + '</section></div>';
+  h += '<p class="hint">المنتج المنتهي = القطع المتسجلة على آخر مرحلة في خط الموديل (أعلى رقم ترتيب). الإيراد التقديري = القطع المنتهية × سعر التصنيع الحالي. الإيراد الفعلي = القطع المسلّمة × سعر التصنيع وقت التسليم. صافي الربح = الإيراد - أجور الحضور - مصروفات المصنع. المدفوع للعمال جزء من الأجور فمش بيتحسب مرتين، والمصروفات على حساب عملاء مش بتتحسب على المصنع.</p>';
+  $('rpBody').innerHTML = h;
 }
 
 // ---------- routing + auth ----------
