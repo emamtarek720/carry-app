@@ -523,8 +523,197 @@ function bindBulk(rows) {
   };
 }
 
+
+// ---------- view: money (treasury, payments in, expenses out, deliveries, client accounts, worker balances) ----------
+const ECATS = ['إيجار', 'كهرباء ومياه', 'خامات مساعدة', 'صيانة', 'مواصلات ونقل', 'مرتبات إدارة', 'مستلزمات', 'مرتب مدير مصنع', 'مرتب مدير تشغيل', 'مرتب محاسب', 'مرتب مخزن', 'مرتب عمالة بنك', 'مرتب عمالة مكنة', 'مرتب القصر', 'سلف عمالة', 'أخرى'];
+LISTS.ECATS = ECATS; LISTS.METHODS = ['نقدي', 'تحويل بنكي', 'شيك', 'أخرى'];
+const MSUB = {treasury: 'الخزنة', payments: 'الوارد', expenses: 'الصادر', deliveries: 'التسليمات', clients: 'حسابات العملاء', workers: 'أرصدة العمال'};
+const KIND = {fac: 'مصروف مصنع', adv: 'مدفوع لعامل', cli: 'على حساب عميل'};
+const xk = r => (r.category === 'سلف عمالة' || r.worker_id) ? 'adv' : (r.client_id ? 'cli' : 'fac');
+const monthRange = () => { const d = new Date(); return {f: ymd(new Date(d.getFullYear(), d.getMonth(), 1)), t: ymd(new Date(d.getFullYear(), d.getMonth() + 1, 0))}; };
+const inR = d => (!S.rg.f || d >= S.rg.f) && (!S.rg.t || d <= S.rg.t);
+const money = v => fmt(v) + ' ج';
+const MF = {
+  payments: {t: 'payments', date: 'payment_date', one: 'دفعة من عميل', hint: 'كل مبلغ استلمته من عميل. المتبقي على العميل = قيمة التسليمات + المصروفات المحمّلة عليه - المحصّل.',
+    f: [['payment_date', 'التاريخ', 'date', 1], ['client_id', 'العميل', 'ref:clients', 1], ['amount', 'المبلغ المحصّل (جنيه)', 'number', 1], ['method', 'طريقة الدفع', 'select:METHODS'], ['reference_no', 'رقم المرجع / الشيك', 'text'], ['notes', 'ملاحظات', 'text']]},
+  expenses: {t: 'expenses', date: 'expense_date', one: 'مصروف', hint: 'أجور العمال بتتحسب من الحضور فمتسجلهاش هنا. أي مبلغ بتدفعه لعامل (سلفة أو مرتب): اختار اسمه، وبيتخصم من مستحقه ومش بيتحسب على المصنع. المصروف اللي على حساب عميل: اختار العميل، وبيتحسب عليه.',
+    f: [['expense_date', 'التاريخ', 'date', 1], ['category', 'البند', 'select:ECATS', 1], ['amount', 'المبلغ (جنيه)', 'number', 1], ['worker_id', 'العامل (لو المبلغ اتدفع له)', 'ref:workers'], ['client_id', 'على حساب عميل', 'ref:clients'], ['description', 'البيان', 'text']]},
+  deliveries: {t: 'deliveries', date: 'delivery_date', one: 'تسليم', hint: 'القيمة = الكمية × سعر التصنيع في الموديل وقت التسليم، وبتتثبت مع السجل.',
+    f: [['delivery_date', 'التاريخ', 'date', 1], ['model_id', 'الموديل', 'ref:models', 1], ['client_id', 'العميل', 'ref:clients', 1], ['quantity', 'الكمية المسلّمة (قطعة)', 'number', 1], ['order_no', 'أمر التصنيع', 'order'], ['delivery_note_no', 'رقم إذن التسليم', 'text'], ['notes', 'ملاحظات', 'text']]}
+};
+async function vMoney() {
+  const v = $('view');
+  if (!can('money')) { v.innerHTML = '<h1>الحسابات</h1><p class="mute">دورك مش مسموحله يشوف الحسابات.</p>'; return; }
+  if (!S.rg) S.rg = monthRange();
+  if (!S.msub) S.msub = 'treasury';
+  v.innerHTML = '<div class="head"><h1>الحسابات</h1></div><div class="seg" role="group" aria-label="الحسابات">' +
+    Object.keys(MSUB).map(k => '<button data-m="' + k + '" aria-pressed="' + (S.msub === k) + '">' + esc(MSUB[k]) + '</button>').join('') + '</div>' +
+    (S.msub !== 'clients' ? '<div class="row2" style="max-width:520px;margin-bottom:6px"><div class="fld" style="margin-top:0"><label for="rF">من</label><input type="date" id="rF" value="' + esc(S.rg.f || '') + '"></div>' +
+      '<div class="fld" style="margin-top:0"><label for="rT">إلى</label><input type="date" id="rT" value="' + esc(S.rg.t || '') + '"></div></div>' +
+      '<div class="seg"><button id="rMonth">الشهر ده</button><button id="rAll">كل الفترات</button></div>' : '') +
+    '<div id="mBody"><p class="mute">بيحمّل…</p></div>';
+  v.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { S.msub = b.dataset.m; S.edit = null; S.stmt = null; vMoney(); });
+  if ($('rF')) { const go = () => { S.rg = {f: $('rF').value, t: $('rT').value}; drawMoney(); };
+    $('rF').onchange = go; $('rT').onchange = go;
+    $('rMonth').onclick = () => { S.rg = monthRange(); vMoney(); }; $('rAll').onclick = () => { S.rg = {f: '', t: ''}; vMoney(); }; }
+  const r = await Promise.all([
+    sb.from('payments').select('*').order('payment_date'), sb.from('expenses').select('*').order('expense_date'),
+    sb.from('deliveries').select('*').order('delivery_date'),
+    sb.from('attendance').select('worker_id,work_date,hours,hourly_rate_snapshot,worker_name_snapshot')
+  ]);
+  if (S.view !== 'money') return;
+  const e = r.find(x => x.error); if (e) { $('mBody').textContent = errMsg(e.error); return; }
+  S.M = {payments: r[0].data, expenses: r[1].data, deliveries: r[2].data, attendance: r[3].data};
+  drawMoney();
+}
+function drawMoney() {
+  const k = S.msub;
+  if (MF[k]) return drawMoneyEntity(k);
+  if (k === 'treasury') return drawTreasury();
+  if (k === 'clients') return drawClients();
+  if (k === 'workers') return drawWorkerBal();
+}
+function wBal(wid, skip) {
+  const due = S.M.attendance.filter(a => a.worker_id === wid).reduce((x, a) => x + a.hours * a.hourly_rate_snapshot, 0);
+  const paid = S.M.expenses.filter(x => x.worker_id === wid && x.id !== skip).reduce((x, a) => x + Number(a.amount), 0);
+  return {due, paid, bal: due - paid};
+}
+function drawMoneyEntity(k) {
+  const F = MF[k], rows = S.M[k].filter(r => inR(r[F.date])).slice().reverse();
+  const r = S.edit ? S.M[k].find(x => x.id === S.edit) : null;
+  $('mBody').innerHTML = '<div class="split"><section class="box form" id="mForm"></section><section class="box"><div id="mList"></div></section></div>';
+  let cols, foot;
+  if (k === 'payments') {
+    cols = [['التاريخ', x => x.payment_date, 0, 1], ['العميل', x => x.client_name_snapshot], ['المبلغ', x => money(x.amount), 1], ['الطريقة', x => [x.method, x.reference_no].filter(Boolean).join(' · ')], ['ملاحظات', x => x.notes || '']];
+    foot = 'إجمالي المحصّل: ' + money(rows.reduce((x, a) => x + Number(a.amount), 0));
+  } else if (k === 'expenses') {
+    cols = [['التاريخ', x => x.expense_date, 0, 1], ['البند', x => x.category || ''], ['النوع', x => KIND[xk(x)] + (x.worker_name_snapshot ? ': ' + x.worker_name_snapshot : x.client_name_snapshot ? ': ' + x.client_name_snapshot : '')], ['البيان', x => x.description || ''], ['المبلغ', x => money(x.amount), 1]];
+    const t = {fac: 0, adv: 0, cli: 0}; rows.forEach(x => t[xk(x)] += Number(x.amount));
+    foot = 'مصروفات المصنع ' + money(t.fac) + ' · مدفوع لعمال ' + money(t.adv) + ' · على حساب عملاء ' + money(t.cli);
+  } else {
+    cols = [['التاريخ', x => x.delivery_date, 0, 1], ['العميل', x => x.client_name_snapshot], ['الموديل', x => x.model_name_snapshot], ['الكمية', x => fmt(x.quantity), 1], ['السعر', x => fmt(x.unit_price_snapshot), 1], ['القيمة', x => money(x.amount_snapshot), 1], ['أمر', x => x.order_no || '', 0, 1], ['إذن', x => x.delivery_note_no || '']];
+    foot = 'الإجمالي: ' + fmt(rows.reduce((x, a) => x + Number(a.quantity), 0)) + ' قطعة · ' + money(rows.reduce((x, a) => x + Number(a.amount_snapshot), 0));
+  }
+  $('mList').innerHTML = '<h2 style="margin-bottom:8px">' + esc(MSUB[k]) + ' <span class="mute" style="font-size:15px">(' + rows.length + ')</span></h2>' +
+    table(rows, cols, {empty: 'مفيش حاجة متسجلة في الفترة دي.', sel: x => x.id === S.edit, foot: rows.length ? foot : '',
+      acts: x => '<button class="ghost sm" data-ed="' + esc(x.id) + '">تعديل</button> <button class="danger sm" data-del="' + esc(x.id) + '">حذف</button>'});
+  $('mList').querySelectorAll('[data-ed]').forEach(b => b.onclick = () => { S.edit = b.dataset.ed; drawMoney(); $('mForm').scrollIntoView({behavior: 'smooth', block: 'start'}); });
+  $('mList').querySelectorAll('[data-del]').forEach(b => armDelete(b, async () => { if (await del(F.t, b.dataset.del)) { if (S.edit === b.dataset.del) S.edit = null; vMoney(); } }));
+  drawMoneyForm(k, r);
+}
+function drawMoneyForm(k, r) {
+  const F = MF[k], f = $('mForm');
+  const val = key => r ? (r[key] ?? '') : (key === F.date ? today() : key === 'method' ? 'نقدي' : '');
+  f.innerHTML = '<h2>' + (r ? 'تعديل ' : 'تسجيل ') + esc(F.one) + '</h2><p class="hint">' + esc(F.hint) + '</p>' + F.f.map(([key, l, t, req]) => {
+    const id = 'm_' + key, lab = '<label for="' + id + '">' + esc(l) + (req ? ' *' : '') + '</label>';
+    if (t === 'date') return '<div class="fld">' + lab + '<input type="date" id="' + id + '" value="' + esc(val(key)) + '"></div>';
+    if (t === 'text') return '<div class="fld">' + lab + '<input type="text" id="' + id + '" value="' + esc(val(key)) + '"></div>';
+    if (t === 'number') return '<div class="fld">' + lab + '<input type="number" inputmode="decimal" step="any" min="0" id="' + id + '" value="' + esc(val(key)) + '"></div>';
+    if (t === 'order') return '<div class="fld">' + lab + '<select id="' + id + '"></select></div>';
+    const [kind, src] = t.split(':'), items = kind === 'select' ? LISTS[src].map(x => [x, x]) : S.ref[src].filter(x => src !== 'workers' || x.active_status !== 'متوقف' || (r && r[key] === x.id)).map(x => [x.id, src === 'workers' ? wName(x) : x.name]);
+    return '<div class="fld">' + lab + '<select id="' + id + '">' + opt('', req ? 'اختار' : '—', val(key) === '') + items.map(([a, b]) => opt(a, b, String(val(key)) === String(a))).join('') + '</select></div>';
+  }).join('') + '<p class="hint" id="mInfo"></p><div class="acts"><button id="mSave">' + (r ? 'حفظ التعديل' : 'حفظ') + '</button>' + (r ? '<button class="ghost" id="mCancel">إلغاء</button>' : '') + '</div>';
+  if (r) $('mCancel').onclick = () => { S.edit = null; drawMoney(); };
+  if (k === 'deliveries') {
+    const fillOrders = keep => { const m = $('m_model_id').value, oo = openOrders().filter(o => o.model_id === m), cur = keep ? (r && r.order_no) : null;
+      let h = opt('', 'بدون أمر', false) + oo.map(o => opt(o.order_no, o.order_no + ' · ' + o.client_name_snapshot + ' · ' + fmt(o.quantity) + ' قطعة', cur ? cur === o.order_no : oo.length === 1)).join('');
+      if (cur && !oo.some(o => o.order_no === cur)) h += opt(cur, cur, true);
+      $('m_order_no').innerHTML = h; };
+    const prev = () => { const m = byId(S.ref.models, $('m_model_id').value), q = Number($('m_quantity').value || 0), pr = r && r.model_id === $('m_model_id').value ? r.unit_price_snapshot : (m ? m.price_per_piece : 0);
+      $('mInfo').textContent = m && q ? fmt(q) + ' × ' + fmt(pr) + ' = ' + money(Math.round(q * pr * 100) / 100) : ''; };
+    $('m_model_id').onchange = () => { const m = byId(S.ref.models, $('m_model_id').value); if (m && m.client_id) $('m_client_id').value = m.client_id; fillOrders(false); prev(); };
+    $('m_order_no').onchange = () => { const o = S.ref.orders.find(x => x.order_no === $('m_order_no').value); if (o) $('m_client_id').value = o.client_id; };
+    $('m_quantity').oninput = prev; fillOrders(true); prev();
+  }
+  if (k === 'expenses') {
+    const info = () => { const w = $('m_worker_id').value, c = $('m_client_id').value, cat = $('m_category').value;
+      if (w) { const b = wBal(w, r && r.id), a = Number($('m_amount').value || 0); $('mInfo').textContent = 'هيتخصم من مستحق العامل. رصيده المتاح دلوقتي ' + money(b.bal) + (a > b.bal ? ' — المبلغ أكبر من رصيده.' : '.'); $('mInfo').style.color = a > b.bal ? 'var(--bad)' : ''; }
+      else if (cat === 'سلف عمالة') { $('mInfo').textContent = 'السلفة لازم تختار لها العامل.'; $('mInfo').style.color = 'var(--bad)'; }
+      else { $('mInfo').textContent = c ? 'هيتحسب على العميل ومش على المصنع.' : 'مصروف على المصنع، وبيقلل الربح.'; $('mInfo').style.color = ''; }
+      $('m_client_id').disabled = !!w; };
+    ['m_worker_id', 'm_client_id', 'm_category'].forEach(id => $(id).onchange = info); $('m_amount').oninput = info; info();
+  }
+  $('mSave').onclick = async () => {
+    const p = {};
+    for (const [key, l, t, req] of F.f) {
+      const raw = $('m_' + key).value.trim();
+      if (req && raw === '') return toast('كمّل: ' + l.replace(/ \(.*\)$/, '') + '.', true);
+      p[key] = t === 'number' ? Number(raw) : (raw === '' ? null : raw);
+      if (t === 'number' && !(p[key] > 0)) return toast(l + ': لازم رقم أكبر من صفر.', true);
+    }
+    if (k === 'expenses' && p.worker_id) p.client_id = null;
+    $('mSave').disabled = true;
+    const q = r ? sb.from(F.t).update(p).eq('id', r.id).select('id') : sb.from(F.t).insert(p).select('id');
+    const {data, error} = await q; $('mSave').disabled = false;
+    if (error) return bad(error);
+    if (!data.length) return toast('مش مسموحلك تعدّل ده بدورك الحالي.', true);
+    toast(r ? 'اتعدّل.' : 'اتسجل.'); S.edit = null; vMoney();
+  };
+}
+function drawTreasury() {
+  const M = [];
+  S.M.payments.forEach(r => M.push({d: r.payment_date, i: 1, a: +r.amount, k: 'in', l: 'تحصيل من ' + r.client_name_snapshot, s: [r.method, r.reference_no, r.notes].filter(Boolean).join(' · ')}));
+  S.M.expenses.forEach(r => { const x = xk(r); M.push({d: r.expense_date, i: 2, a: +r.amount, k: x, l: x === 'adv' ? 'دفعة لعامل: ' + (r.worker_name_snapshot || '') + ' (' + (r.category || '') + ')' : (r.category || 'أخرى') + (x === 'cli' ? ' (على حساب ' + (r.client_name_snapshot || '') + ')' : ''), s: r.description || ''}); });
+  M.sort((x, y) => x.d.localeCompare(y.d) || x.i - y.i);
+  const R = [], T = {in: 0, fac: 0, adv: 0, cli: 0}; let open = 0;
+  M.forEach(m => { const sg = m.k === 'in' ? 1 : -1; if (S.rg.f && m.d < S.rg.f) { open += sg * m.a; return; } if (S.rg.t && m.d > S.rg.t) return; T[m.k] += m.a; R.push(m); });
+  const out = T.fac + T.adv + T.cli; let run = open;
+  R.forEach(m => { run += m.k === 'in' ? m.a : -m.a; m.run = run; });
+  $('mBody').innerHTML = '<div class="kpis"><div class="kpi"><b>' + esc(money(T.in)) + '</b>الوارد (محصّل)</div><div class="kpi"><b>' + esc(money(out)) + '</b>إجمالي الصادر</div>' +
+    '<div class="kpi key"><b>' + esc(money(run)) + '</b>رصيد الخزنة آخر الفترة</div><div class="kpi' + (T.in - out < 0 ? ' bad' : '') + '"><b>' + esc(money(T.in - out)) + '</b>صافي الفترة</div>' +
+    '<div class="kpi"><b>' + esc(money(T.fac)) + '</b>مصروفات المصنع</div><div class="kpi"><b>' + esc(money(T.adv)) + '</b>مدفوع لعمال</div><div class="kpi"><b>' + esc(money(T.cli)) + '</b>على حساب عملاء</div></div>' +
+    '<section class="box"><h2 style="margin-bottom:6px">الحركة بالتاريخ</h2><p class="mute" style="margin:0 0 6px">رصيد قبل الفترة: <b class="num">' + esc(money(open)) + '</b> (من المسجّل في السيستم بس)</p>' +
+    table(R.slice().reverse(), [['التاريخ', m => m.d, 0, 1], ['البيان', m => m.l + (m.s ? ' · ' + m.s : '')], ['وارد', m => m.k === 'in' ? fmt(m.a) : '', 1], ['صادر', m => m.k !== 'in' ? fmt(m.a) : '', 1], ['الرصيد', m => fmt(m.run), 1]],
+      {empty: 'مفيش حركة في الفترة دي.'}) + '<p class="hint">كشف نقدي: كل مبلغ دخل أو خرج بتاريخه، وده شامل المدفوع للعمال. الأجور في الأرباح بتتحسب مرة واحدة من الحضور.</p></section>';
+}
+function clientAccounts() {
+  const A = {}; S.ref.clients.forEach(c => A[c.id] = {id: c.id, n: c.name, q: 0, due: 0, chg: 0, paid: 0});
+  const g = (id, n) => A[id] || (A[id] = {id, n: n || 'عميل', q: 0, due: 0, chg: 0, paid: 0});
+  S.M.deliveries.forEach(r => { const a = g(r.client_id, r.client_name_snapshot); a.q += +r.quantity; a.due += +r.amount_snapshot; });
+  S.M.payments.forEach(r => { g(r.client_id, r.client_name_snapshot).paid += +r.amount; });
+  S.M.expenses.filter(r => xk(r) === 'cli').forEach(r => { g(r.client_id, r.client_name_snapshot).chg += +r.amount; });
+  return Object.values(A).map(a => (a.bal = a.due + a.chg - a.paid, a));
+}
+function drawClients() {
+  const L = clientAccounts().sort((x, y) => y.bal - x.bal);
+  const tot = L.reduce((x, a) => ({due: x.due + a.due, chg: x.chg + a.chg, paid: x.paid + a.paid}), {due: 0, chg: 0, paid: 0});
+  const bl = b => b < 0 ? 'مقدم ' + money(-b) : money(b);
+  let h = '<div class="kpis"><div class="kpi"><b>' + esc(money(tot.due)) + '</b>إجمالي المسلّم</div><div class="kpi"><b>' + esc(money(tot.chg)) + '</b>مصروفات على العملاء</div><div class="kpi"><b>' + esc(money(tot.paid)) + '</b>إجمالي المحصّل</div>' +
+    '<div class="kpi key"><b>' + esc(bl(tot.due + tot.chg - tot.paid)) + '</b>المتبقي على العملاء</div></div>' +
+    '<section class="box"><h2 style="margin-bottom:6px">حسابات العملاء</h2><p class="hint" style="margin-top:0">الرصيد = المسلّم + المصروفات المحمّلة - المحصّل. بالسالب يبقى العميل دافع مقدم.</p>' +
+    table(L, [['العميل', a => a.n], ['مسلّم', a => fmt(a.q) + ' قطعة', 1], ['قيمة المسلّم', a => money(a.due), 1], ['محمّل عليه', a => money(a.chg), 1], ['محصّل', a => money(a.paid), 1], ['الرصيد', a => bl(a.bal), 1]],
+      {empty: 'مفيش عملاء.', sel: a => a.id === S.stmt, acts: a => '<button class="ghost sm" data-st="' + esc(a.id) + '">كشف حساب</button>'}) + '</section><div id="stmt"></div>';
+  $('mBody').innerHTML = h;
+  $('mBody').querySelectorAll('[data-st]').forEach(b => b.onclick = () => { S.stmt = b.dataset.st; drawClients(); $('stmt').scrollIntoView({behavior: 'smooth', block: 'start'}); });
+  if (S.stmt) {
+    const id = S.stmt, a = L.find(x => x.id === id), E = [];
+    S.M.deliveries.filter(r => r.client_id === id).forEach(r => E.push({d: r.delivery_date, i: 1, dr: +r.amount_snapshot, cr: 0, l: 'تسليم ' + fmt(r.quantity) + ' ' + r.model_name_snapshot + ' × ' + fmt(r.unit_price_snapshot) + (r.order_no ? ' · ' + r.order_no : '') + (r.delivery_note_no ? ' · إذن ' + r.delivery_note_no : '')}));
+    S.M.expenses.filter(r => xk(r) === 'cli' && r.client_id === id).forEach(r => E.push({d: r.expense_date, i: 2, dr: +r.amount, cr: 0, l: 'مصروف عليه: ' + (r.category || '') + (r.description ? ' · ' + r.description : '')}));
+    S.M.payments.filter(r => r.client_id === id).forEach(r => E.push({d: r.payment_date, i: 3, dr: 0, cr: +r.amount, l: 'دفعة ' + [r.method, r.reference_no].filter(Boolean).join(' · ')}));
+    E.sort((x, y) => x.d.localeCompare(y.d) || x.i - y.i); let run = 0; E.forEach(e => { run += e.dr - e.cr; e.run = run; });
+    $('stmt').innerHTML = '<section class="box" style="margin-top:18px"><h2 style="margin-bottom:6px">كشف حساب: ' + esc(a ? a.n : '') + '</h2>' +
+      table(E, [['التاريخ', e => e.d, 0, 1], ['البيان', e => e.l], ['عليه', e => e.dr ? fmt(e.dr) : '', 1], ['دفع', e => e.cr ? fmt(e.cr) : '', 1], ['الرصيد', e => bl(e.run), 1]],
+        {empty: 'مفيش حركة للعميل ده.', foot: E.length ? 'الرصيد الحالي: ' + bl(run) : ''}) + '</section>';
+  }
+}
+function drawWorkerBal() {
+  const W = {}; const g = (id, n) => W[id] || (W[id] = {id, n, h: 0, ot: 0, c: 0, a: 0, all: 0, allPaid: 0});
+  S.ref.workers.forEach(w => g(w.id, wName(w)));
+  const day = {};
+  S.M.attendance.forEach(r => { const m = g(r.worker_id, r.worker_name_snapshot), c = r.hours * r.hourly_rate_snapshot; m.all += c;
+    if (inR(r.work_date)) { m.h += +r.hours; m.c += c; const k = r.worker_id + '|' + r.work_date; day[k] = (day[k] || 0) + Number(r.hours); } });
+  Object.keys(day).forEach(k => { g(k.split('|')[0]).ot += Math.max(0, day[k] - OT); });
+  S.M.expenses.filter(r => r.worker_id).forEach(r => { const m = g(r.worker_id, r.worker_name_snapshot); m.allPaid += +r.amount; if (inR(r.expense_date)) m.a += +r.amount; });
+  const L = Object.values(W).filter(m => m.all || m.allPaid || m.h).sort((x, y) => (y.all - y.allPaid) - (x.all - x.allPaid));
+  const T = L.reduce((x, m) => ({c: x.c + m.c, a: x.a + m.a, b: x.b + m.all - m.allPaid}), {c: 0, a: 0, b: 0});
+  $('mBody').innerHTML = '<div class="kpis"><div class="kpi"><b>' + esc(money(T.c)) + '</b>أجور الفترة (من الحضور)</div><div class="kpi"><b>' + esc(money(T.a)) + '</b>مدفوع لعمال في الفترة</div><div class="kpi key"><b>' + esc(money(T.b)) + '</b>المستحق للعمال (كل الفترات)</div></div>' +
+    '<section class="box"><h2 style="margin-bottom:6px">أرصدة العمال</h2><p class="hint" style="margin-top:0">الأجر = ساعات الحضور × سعر الساعة وقت التسجيل، والسهر جواه بنفس السعر. الرصيد = كل الأجور - كل المدفوع له (سلف ومرتبات) من أول ما بدأ.</p>' +
+    table(L, [['العامل', m => m.n], ['ساعات الفترة', m => fmt(m.h), 1], ['سهر', m => m.ot ? fmt(m.ot) : '', 1], ['أجر الفترة', m => money(m.c), 1], ['مدفوع في الفترة', m => money(m.a), 1], ['الرصيد المستحق', m => money(m.all - m.allPaid), 1]],
+      {empty: 'لسه مفيش حضور أو مدفوعات للعمال.'}) + '</section>';
+}
+
 // ---------- routing + auth ----------
-const VIEWS = {home: vHome, attendance: vAttendance, production: vProduction, orders: vOrders, data: vData};
+const VIEWS = {home: vHome, attendance: vAttendance, production: vProduction, orders: vOrders, money: vMoney, data: vData};
 function route() {
   const v = (location.hash || '#home').slice(1);
   S.view = VIEWS[v] ? v : 'home'; S.edit = null;
@@ -543,6 +732,7 @@ async function enter(user) {
   if (error) { $('view').textContent = errMsg(error); return; }
   if (!S.role) { $('tabs').classList.add('hide'); $('view').innerHTML = '<h1>لوحة المصنع</h1><div class="box" style="margin-top:16px;border-color:var(--y)">حسابك اتعمل بس لسه مالوش دور. اطلب من صاحب المصنع يدّيك دور عشان تشوف البيانات.</div>'; return; }
   $('tabs').classList.remove('hide');
+  document.querySelector('#tabs a[data-v=money]').classList.toggle('hide', !can('money'));
   try { await loadRef(); } catch (e) { $('view').textContent = errMsg(e); return; }
   route();
 }

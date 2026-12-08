@@ -99,4 +99,5 @@ tfoot td{font-weight:700;border-bottom:0}
   .stack td.n{text-align:start}
   .stack td.a{grid-column:1/-1;text-align:start;padding-top:6px}
   .stack tfoot tr{display:grid}
+  .stack tr.sel{background:var(--card)}.stack tr.sel td{background:transparent}
 }
