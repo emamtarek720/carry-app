@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CARRY</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: work tool, calm and exact. IDEA: a factory job ticket / clipboard.
+   PICTURE: the live data itself. COLOUR: white, ink, one yellow slab for the key figure.
+   TYPE: IBM Plex Sans Arabic. LAYOUT: one column on phone, two on desktop. */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#101418);--ink:light-dark(#101418,#eef1f4);--mute:light-dark(#5b6670,#9aa6b1);--line:light-dark(#e3e7eb,#262d34);--card:light-dark(#f6f8fa,#171d23);--y:#ffd84a;--bad:#c8372d}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "IBM Plex Sans Arabic",system-ui,sans-serif;overflow-x:clip}
+h1,h2{margin:0;line-height:1.1}h1{font-size:clamp(28px,5vw,40px)}h2{font-size:20px}
+.band{padding:clamp(20px,4vw,48px) max(5vw,16px);max-width:1240px;margin:auto}
+.mute{color:var(--mute)}.hide{display:none!important}
+button,input{font:inherit;font-size:16px}
+button{min-height:44px;padding:0 18px;border-radius:10px;border:1px solid var(--ink);background:var(--ink);color:var(--bg);font-weight:600;cursor:pointer}
+button.ghost{background:transparent;color:var(--ink);border-color:var(--line)}
+input{width:100%;min-height:48px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+:focus-visible{outline:3px solid var(--y);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+#login{min-height:100svh;display:grid;place-items:center;padding:24px}
+.ticket{width:min(420px,100%);border:1px solid var(--line);border-radius:16px;padding:28px;background:var(--card)}
+.ticket label{display:block;margin:16px 0 6px;font-weight:600}
+.ticket button{width:100%;margin-top:22px}
+.err{color:var(--bad);margin-top:12px;min-height:1.5em}
+.brand{font-weight:700;letter-spacing:.02em;font-size:15px}
+</style>
+<section id="login">
+  <form class="ticket" id="loginForm" novalidate>
+    <div class="brand">CARRY</div>
+    <h1 style="margin-top:6px">تسجيل الدخول</h1>
+    <p class="mute" style="margin:8px 0 0">سيستم المصنع: الإنتاج والعمال وأوامر التصنيع.</p>
+    <label for="em">الإيميل</label>
+    <input id="em" type="email" autocomplete="username" dir="ltr" required>
+    <label for="pw">الباسورد</label>
+    <input id="pw" type="password" autocomplete="current-password" dir="ltr" required>
+    <button type="submit" id="goBtn">دخول</button>
+    <div class="err" id="loginErr" role="alert"></div>
+  </form>
+</section>
+
+<style>
+header.top{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line);padding:12px max(5vw,16px)}
+.chip{display:inline-block;padding:2px 10px;border-radius:99px;background:var(--y);color:#101418;font-size:14px;font-weight:600}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin-top:18px}
+.kpi{border:1px solid var(--line);border-radius:12px;padding:14px;background:var(--card)}
+.kpi b{display:block;font-size:clamp(26px,5vw,36px);line-height:1.1}
+.kpi.key{background:var(--y);color:#101418;border-color:var(--y)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr));gap:20px;margin-top:24px}
+.box{border:1px solid var(--line);border-radius:14px;padding:18px}
+table{width:100%;border-collapse:collapse;margin-top:10px;font-size:15px}
+th,td{text-align:start;padding:9px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:600;color:var(--mute);font-size:14px}
+td.n{text-align:end;white-space:nowrap;font-variant-numeric:tabular-nums}
+.empty{padding:14px 0;color:var(--mute)}
+.warn{border:1px solid var(--y);border-radius:12px;padding:16px;margin-top:18px}
+@media(max-width:600px){table{font-size:14px}}
+</style>
+<div id="app" class="hide">
+  <header class="top">
+    <div><span class="brand">CARRY</span> · <span id="who" class="mute"></span> <span id="roleChip" class="chip"></span></div>
+    <button class="ghost" id="outBtn">خروج</button>
+  </header>
+  <main class="band">
+    <h1>لوحة المصنع</h1>
+    <p class="mute" id="status" style="margin:6px 0 0">بيحمّل البيانات…</p>
+    <div id="noRole" class="warn hide">حسابك اتعمل بس لسه مالوش دور. اطلب من صاحب المصنع يدّيك دور عشان تشوف البيانات.</div>
+    <div class="kpis" id="kpis"></div>
+    <div class="grid">
+      <section class="box"><h2>أوامر التصنيع</h2><div id="orders"></div></section>
+      <section class="box"><h2>العمال</h2><div id="workers"></div></section>
+      <section class="box"><h2>الموديلات</h2><div id="models"></div></section>
+      <section class="box"><h2>آخر سجلات الإنتاج</h2><div id="logs"></div></section>
+    </div>
+  </main>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+{
+const SUPABASE_URL = 'https://alihfjpamofnyxhjxoku.supabase.co';
+const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFsaWhmanBhbW9mbnl4aGp4b2t1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MzA1OTUsImV4cCI6MjExMjMwNjU5NX0.P8JK9lmmYK3wbAPgcr6NcPZF8g7FjLALx1Fks-Ge97k';
+const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+const $ = id => document.getElementById(id);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const num = v => v == null ? '' : Number(v).toLocaleString('ar-EG', {maximumFractionDigits: 2});
+const ROLES = {owner:'صاحب المصنع', accountant:'محاسب', supervisor:'مشرف إنتاج'};
+
+function table(rows, cols){
+  if(!rows.length) return '<div class="empty">مفيش بيانات.</div>';
+  return '<table><thead><tr>' + cols.map(c => '<th>' + c[0] + '</th>').join('') + '</tr></thead><tbody>' +
+    rows.map(r => '<tr>' + cols.map(c => '<td' + (c[2] ? ' class="n"' : '') + '>' + esc(c[1](r)) + '</td>').join('') + '</tr>').join('') +
+    '</tbody></table>';
+}
+
+async function load(user){
+  $('who').textContent = user.email;
+  const {data: roleRow} = await sb.from('user_roles').select('role').eq('user_id', user.id).maybeSingle();
+  const role = roleRow?.role;
+  $('roleChip').textContent = role ? ROLES[role] : 'بدون دور';
+  if(!role){ $('noRole').classList.remove('hide'); $('status').textContent = ''; return; }
+
+  const [orders, workers, models, logs, stages] = await Promise.all([
+    sb.from('orders').select('order_no,order_date,due_date,quantity,status,client_name_snapshot,model_name_snapshot').order('order_date', {ascending:false}),
+    sb.from('workers').select('code,name,dept,hourly_rate,active_status').order('code'),
+    sb.from('models').select('id,code,name,price_per_piece').order('name'),
+    sb.from('production_logs').select('work_date,worker_name_snapshot,stage_name_snapshot,hours,pieces,rejected').order('work_date', {ascending:false}).limit(20),
+    sb.from('stages').select('model_id')
+  ]);
+  const bad = [orders, workers, models, logs, stages].find(r => r.error);
+  if(bad){ $('status').textContent = 'حصل خطأ في التحميل: ' + bad.error.message; return; }
+
+  const stageCount = {};
+  for(const s of stages.data) if(s.model_id) stageCount[s.model_id] = (stageCount[s.model_id] || 0) + 1;
+  const open = orders.data.filter(o => o.status !== 'منتهي' && o.status !== 'ملغي');
+
+  $('kpis').innerHTML = [
+    ['أوامر مفتوحة', open.length, true],
+    ['عمال', workers.data.length],
+    ['موديلات', models.data.length],
+    ['مراحل', stages.data.length]
+  ].map(k => '<div class="kpi' + (k[2] ? ' key' : '') + '"><b>' + esc(num(k[1])) + '</b>' + esc(k[0]) + '</div>').join('');
+
+  $('orders').innerHTML = table(orders.data, [
+    ['رقم', o => o.order_no], ['العميل', o => o.client_name_snapshot], ['الموديل', o => o.model_name_snapshot],
+    ['الكمية', o => num(o.quantity), 1], ['التسليم', o => o.due_date || ''], ['الحالة', o => o.status]]);
+  $('workers').innerHTML = table(workers.data, [
+    ['كود', w => w.code], ['الاسم', w => w.name], ['القسم', w => w.dept],
+    ['سعر الساعة', w => num(w.hourly_rate), 1], ['الحالة', w => w.active_status]]);
+  $('models').innerHTML = table(models.data, [
+    ['كود', m => m.code], ['الموديل', m => m.name], ['سعر القطعة', m => num(m.price_per_piece), 1], ['مراحل', m => num(stageCount[m.id] || 0), 1]]);
+  $('logs').innerHTML = table(logs.data, [
+    ['التاريخ', l => l.work_date], ['العامل', l => l.worker_name_snapshot], ['المرحلة', l => l.stage_name_snapshot],
+    ['ساعات', l => num(l.hours), 1], ['قطع', l => num(l.pieces), 1], ['مرفوض', l => num(l.rejected), 1]]);
+  $('status').textContent = 'البيانات من Supabase مباشرة.';
+}
+
+function show(session){
+  const inApp = !!session;
+  $('login').classList.toggle('hide', inApp);
+  $('app').classList.toggle('hide', !inApp);
+  if(inApp) load(session.user);
+}
+
+$('loginForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  $('loginErr').textContent = ''; $('goBtn').disabled = true; $('goBtn').textContent = 'بيدخل…';
+  const {error} = await sb.auth.signInWithPassword({email: $('em').value.trim(), password: $('pw').value});
+  $('goBtn').disabled = false; $('goBtn').textContent = 'دخول';
+  if(error) $('loginErr').textContent = error.message === 'Invalid login credentials' ? 'الإيميل أو الباسورد غلط.' : error.message;
+});
+$('outBtn').addEventListener('click', () => sb.auth.signOut());
+let shownFor = null;
+sb.auth.onAuthStateChange((_ev, session) => {
+  const id = session?.user?.id || null;
+  if(id === shownFor && _ev !== 'SIGNED_OUT') return;
+  shownFor = id; show(session);
+});
+}
+</script>
+</body>
+</html>
