@@ -433,7 +433,7 @@ function drawOrder(o) {
     '<div class="fld"><label for="rM">الخامة</label><select id="rM">' + t.mats.map(x => opt(x.m.id, x.m.name + ' (' + (x.m.unit || '') + ')' + (x.short > 0.0001 ? ' · ناقص ' + fmt(x.short) : ''))).join('') + '</select></div>' +
     '<div class="row2"><div class="fld"><label for="rQ">الكمية</label><input type="number" inputmode="decimal" min="0" step="any" id="rQ"></div>' +
     '<div class="fld"><label for="rD">التاريخ</label><input type="date" id="rD" value="' + today() + '"></div></div>' +
-    '<div class="fld"><label for="rN">ملاحظات</label><input type="text" id="rN"></div><div class="acts"><button id="rSave">حفظ الاستلام</button></div></div>';
+    '<div class="fld"><label for="rN">ملاحظات</label><input type="text" autocomplete="off" id="rN"></div><div class="acts"><button id="rSave">حفظ الاستلام</button></div></div>';
   d.innerHTML = h;
   if ($('oUpd')) $('oUpd').onclick = async () => {
     const {data, error} = await sb.from('orders').update({status: $('oSt').value, due_date: $('oDue').value || null}).eq('id', o.id).select('id');
@@ -525,7 +525,7 @@ function drawDataForm(rows, canW) {
   const val = k => r ? (r[k] ?? '') : (defs[k] ?? '');
   f.innerHTML = '<h2>' + (r ? 'تعديل ' + esc(e.one) : 'إضافة ' + esc(e.one)) + '</h2>' + e.f.filter(x => x[4] !== 'money' || money).map(([k, l, t, req]) => {
     const id = 'x_' + k, lab = '<label for="' + id + '">' + esc(l) + (req ? ' *' : '') + '</label>';
-    if (t === 'text') return '<div class="fld">' + lab + '<input type="text" id="' + id + '" value="' + esc(val(k)) + '"></div>';
+    if (t === 'text') return '<div class="fld">' + lab + '<input type="text" autocomplete="off" id="' + id + '" value="' + esc(val(k)) + '"></div>';
     if (t === 'number') return '<div class="fld">' + lab + '<input type="number" inputmode="decimal" step="any" min="0" id="' + id + '" value="' + esc(val(k)) + '"></div>';
     if (t === 'date') return '<div class="fld">' + lab + '<input type="date" id="' + id + '" value="' + esc(val(k)) + '"></div>';
     const [kind, src] = t.split(':'), items = kind === 'select' ? LISTS[src].map(x => [x, x]) : S.ref[src].map(x => [x.id, x.name]);
@@ -558,6 +558,43 @@ function drawDataForm(rows, canW) {
 }
 
 
+
+// speech -> one callback per finished sentence (used by the bulk boxes)
+function bindDictation(btn, onSentence, idle) {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition; let rec = null;
+  const label = t => { const sp = btn.querySelector('span'); if (sp) sp.textContent = t; };
+  btn.onclick = () => {
+    if (rec) { rec.stop(); return; }
+    rec = new SR(); rec.lang = 'ar-EG'; rec.interimResults = false; rec.continuous = true;
+    let done = 0;
+    rec.onresult = e => { for (let i = done; i < e.results.length; i++) if (e.results[i].isFinal) { const t = e.results[i][0].transcript.trim(); if (t) onSentence(t); done = i + 1; } };
+    rec.onerror = e => { toast(e.error === 'not-allowed' || e.error === 'service-not-allowed' ? 'اسمح للمتصفح يستخدم المايك من الإعدادات.' : e.error === 'no-speech' ? 'مسمعتش حاجة. جرّب تاني.' : 'التسجيل وقف: ' + e.error, true); };
+    rec.onend = () => { rec = null; btn.classList.remove('rec'); label(idle); };
+    try { rec.start(); btn.classList.add('rec'); label('بسمعك… دوس لما تخلص'); } catch (e) { rec = null; bad(e); }
+  };
+}
+// a spoken sentence -> bulk lines: "قص الوش قسم مكنة سعر 1.5" -> "قص الوش | مكنة | 1.5"
+function spokenToBulk(txt, stages) {
+  const V = window.CarryVoice, n = x => V.norm(x);
+  const parts = txt.split(/[،,؛\n]|\s(?:وبعدين|بعدين|بعدها|وبعدها|اللي بعدها|المرحله اللي بعدها|المرحلة اللي بعدها|سطر جديد|التاليه|التالية)\s/).map(x => x.trim()).filter(Boolean);
+  return parts.map(p => {
+    let name = p, a = '', b = '';
+    if (stages) {
+      const dm = DEPTS.find(d => new RegExp('(?:^|\\s)(?:قسم\\s*|ال)?' + n(d).replace(/ /g, '\\s*') + '(?=\\s|$)').test(n(p)));
+      const pm = V.prep(p).match(/(?:سعر|بسعر|السعر)\s*(\d+(?:\.\d+)?)(?:\s*(?:و\s*)?(نص|ربع))?/) || V.prep(p).match(/(\d+(?:\.\d+)?)(?:\s*(?:و\s*)?(نص|ربع))?\s*جنيه/);
+      const flex = w => w.replace(/[ةه]/g, '[ةه]').replace(/[اأإآ]/g, '[اأإآ]');
+      if (dm) { a = dm; name = name.replace(new RegExp('(?:قسم\\s+)?(?:ال)?' + dm.split(' ').map(flex).join('\\s+') + '(?=\\s|$)'), ' '); }
+      if (pm) { b = String(+pm[1] + (pm[2] === 'نص' ? 0.5 : pm[2] === 'ربع' ? 0.25 : 0)); const r1 = /(?:بسعر|السعر|سعر)\s*\S+(?:\s*(?:و\s*)?(?:نص|ربع))?(?:\s*جني[هة])?/; name = r1.test(name) ? name.replace(r1, ' ') : name.replace(/\S+\s*(?:و\s*)?(?:نص|ربع)?\s*جني[هة]/, ' '); }
+    } else {
+      const qm = V.prep(p).match(/(?:كميه|الكميه|بكميه)\s*(\d+(?:\.\d+)?|نص|ربع)\s*(\S+)?/);
+      const UNITS = ['متر', 'سم', 'قطعة', 'كيلو', 'جرام', 'لفة', 'بكرة', 'علبة', 'زوج', 'طقم'];
+      if (qm) { a = qm[1] === 'نص' ? '0.5' : qm[1] === 'ربع' ? '0.25' : qm[1]; b = qm[2] ? (UNITS.find(u => n(u) === qm[2]) || qm[2]) : ''; name = name.replace(/(?:بكمية|بكميه|الكمية|الكميه|كمية|كميه).*$/, ''); }
+    }
+    name = name.replace(/\s+/g, ' ').trim();
+    return [name, a, b].filter((x, i) => i === 0 || x || (i === 1 && b)).join(' | ');
+  }).filter(x => x && !/^\s*\|/.test(x));
+}
+
 // bulk add: one line per stage (name | dept | price) or per material (name | qty | unit), saved together (all or nothing)
 function bulkHtml() {
   const st = S.ent === 'stages', m = byId(S.ref.models, S.entModel);
@@ -565,6 +602,8 @@ function bulkHtml() {
     (st ? 'إضافة مراحل كتير مرة واحدة' : 'إضافة لوازم كتير مرة واحدة') + '</summary>' +
     '<p class="hint">للموديل: <b>' + esc(m ? m.name : 'مراحل مش مربوطة بموديل') + '</b> (غيّره من القايمة في الناحية التانية). ' +
     (st ? 'سطر لكل مرحلة: الاسم | القسم | السعر. القسم والسعر اختياري، والأقسام: ' + esc(DEPTS.join('، ')) + '. الترتيب بيكمل بعد آخر مرحلة.' : 'سطر لكل لازمة: الاسم | الكمية للقطعة | الوحدة. الكمية والوحدة اختياري.') + '</p>' +
+    (window.SpeechRecognition || window.webkitSpeechRecognition ? '<button class="mic" id="bMic" type="button">' + MIC + '<span>' + (st ? 'قول المراحل بصوتك' : 'قول اللوازم بصوتك') + '</span></button><p class="hint">' +
+      (st ? 'قول كل مرحلة واسكت ثانية، كل جملة هتبقى سطر. وتقدر تقول القسم والسعر: «قص الوش قسم مكنة سعر 1.5».' : 'قول كل لازمة واسكت ثانية. قول الكمية بكلمة «كمية»: «قماش بطانة كمية نص متر».') + '</p>' : '') +
     '<textarea id="bTxt" rows="8" placeholder="' + esc(st ? 'قص الوش | مكنة | 1.5\nتركيب السوستة | مكنة | 2\nتشطيب' : 'سوستة 60 سم | 1 | قطعة\nقماش بطانة | 0.5 | متر') + '"></textarea>' +
     '<p class="hint" id="bInfo"></p><div class="acts"><button id="bSave">' + (st ? 'إضافة المراحل' : 'إضافة اللوازم') + '</button></div></details>';
 }
@@ -593,6 +632,11 @@ function bindBulk(rows) {
   w.ontoggle = () => { S.bulkOpen = w.open; };
   const info = () => { const {out, errs} = parseBulk(rows); $('bInfo').textContent = errs.length ? errs.join(' · ') : out.length ? out.length + (S.ent === 'stages' ? ' مرحلة جاهزة للإضافة' + (out[0].display_order ? ' (من رقم ' + out[0].display_order + ' لـ ' + out[out.length - 1].display_order + ')' : '') : ' لازمة جاهزة للإضافة') : ''; $('bInfo').style.color = errs.length ? 'var(--bad)' : ''; };
   $('bTxt').oninput = info;
+  if ($('bMic')) bindDictation($('bMic'), txt => {
+    const lines = spokenToBulk(txt, S.ent === 'stages');
+    const cur = $('bTxt').value.replace(/\s+$/, '');
+    $('bTxt').value = (cur ? cur + '\n' : '') + lines.join('\n'); info();
+  }, S.ent === 'stages' ? 'قول المراحل بصوتك' : 'قول اللوازم بصوتك');
   $('bSave').onclick = async () => {
     if (S.ent === 'materials' && !S.entModel) return toast('اختار الموديل الأول.', true);
     const {out, errs} = parseBulk(rows);
@@ -609,7 +653,7 @@ function bindBulk(rows) {
 
 
 // ---------- view: money (treasury, payments in, expenses out, deliveries, client accounts, worker balances) ----------
-const ECATS = ['إيجار', 'كهرباء ومياه', 'خامات مساعدة', 'صيانة', 'مواصلات ونقل', 'مرتبات إدارة', 'مستلزمات', 'مرتب مدير مصنع', 'مرتب مدير تشغيل', 'مرتب محاسب', 'مرتب مخزن', 'مرتب عمالة بنك', 'مرتب عمالة مكنة', 'مرتب القصر', 'سلف عمالة', 'أخرى'];
+const ECATS = ['إيجار', 'كهرباء ومياه', 'خامات مساعدة', 'صيانة', 'مواصلات ونقل', 'مرتبات إدارة', 'مستلزمات', 'مرتب مدير مصنع', 'مرتب مدير تشغيل', 'مرتب محاسب', 'مرتب مخزن', 'مرتب عمالة بنك', 'مرتب عمالة مكنة', 'مرتب القص', 'سلف عمالة', 'أخرى'];
 LISTS.ECATS = ECATS; LISTS.METHODS = ['نقدي', 'تحويل بنكي', 'شيك', 'أخرى'];
 const MSUB = {reports: 'التقارير', treasury: 'الخزنة', payments: 'الوارد', expenses: 'الصادر', deliveries: 'التسليمات', clients: 'حسابات العملاء', workers: 'أرصدة العمال'};
 const KIND = {fac: 'مصروف مصنع', adv: 'مدفوع لعامل', cli: 'على حساب عميل'};
@@ -693,7 +737,7 @@ function drawMoneyForm(k, r) {
   f.innerHTML = '<h2>' + (r ? 'تعديل ' : 'تسجيل ') + esc(F.one) + '</h2><p class="hint">' + esc(F.hint) + '</p>' + F.f.map(([key, l, t, req]) => {
     const id = 'm_' + key, lab = '<label for="' + id + '">' + esc(l) + (req ? ' *' : '') + '</label>';
     if (t === 'date') return '<div class="fld">' + lab + '<input type="date" id="' + id + '" value="' + esc(val(key)) + '"></div>';
-    if (t === 'text') return '<div class="fld">' + lab + '<input type="text" id="' + id + '" value="' + esc(val(key)) + '"></div>';
+    if (t === 'text') return '<div class="fld">' + lab + '<input type="text" autocomplete="off" id="' + id + '" value="' + esc(val(key)) + '"></div>';
     if (t === 'number') return '<div class="fld">' + lab + '<input type="number" inputmode="decimal" step="any" min="0" id="' + id + '" value="' + esc(val(key)) + '"></div>';
     if (t === 'order') return '<div class="fld">' + lab + '<select id="' + id + '"></select></div>';
     const [kind, src] = t.split(':'), items = kind === 'select' ? LISTS[src].map(x => [x, x]) : S.ref[src].filter(x => src !== 'workers' || x.active_status !== 'متوقف' || (r && r[key] === x.id)).map(x => [x.id, src === 'workers' ? wName(x) : x.name]);
@@ -810,7 +854,7 @@ const genPass = () => { const a = 'abcdefghjkmnpqrstuvwxyz23456789'; let x = '';
 async function drawUsers() {
   $('dForm').innerHTML = '<h2>إضافة مستخدم</h2><p class="hint">اكتب إيميل الشخص وباسورد مؤقت، واختار دوره. ابعتله الإيميل والباسورد، ويقدر يدخل على طول من نفس اللينك.</p>' +
     '<div class="fld"><label for="uE">الإيميل *</label><input type="email" id="uE" dir="ltr" autocomplete="off"></div>' +
-    '<div class="fld"><label for="uP">الباسورد * (8 على الأقل)</label><div style="display:flex;gap:8px"><input type="text" id="uP" dir="ltr" autocomplete="off" value="' + genPass() + '"><button class="ghost sm" id="uGen" type="button" style="flex:none">جديد</button></div></div>' +
+    '<div class="fld"><label for="uP">الباسورد * (8 على الأقل)</label><div style="display:flex;gap:8px"><input type="text" autocomplete="off" id="uP" dir="ltr" autocomplete="off" value="' + genPass() + '"><button class="ghost sm" id="uGen" type="button" style="flex:none">جديد</button></div></div>' +
     '<div class="fld"><label for="uR">الدور *</label><select id="uR">' + ['supervisor', 'accountant', 'viewer', 'manager', 'owner'].filter(k => k !== 'owner' || S.role === 'owner').map(k => opt(k, ROLES[k])).join('') + '</select></div>' +
     '<p class="hint">مشرف الإنتاج: الحضور والإنتاج والمراحل واستلام الخامات، من غير فلوس. المحاسب: الحسابات والحضور والأوامر والعمال. مشاهد بس: يشوف كل الأرقام من غير أي تعديل. مدير المصنع: كل حاجة ومنها المستخدمين، إلا إنه يعيّن أو يغيّر صاحب مصنع. صاحب المصنع: كل حاجة.</p>' +
     '<div class="acts"><button id="uSave">إضافة المستخدم</button></div><p class="hint" id="uDone"></p>';
