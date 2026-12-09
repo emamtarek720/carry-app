@@ -81,7 +81,7 @@ async function loadRef() {
   const r = await Promise.all([
     sb.from('workers').select('id,code,name,dept,hourly_rate,active_status').order('code'),
     sb.from('models').select('id,code,name,price_per_piece,client_id').order('name'),
-    sb.from('stages').select('id,name,display_order,model_id,price_per_piece,dept').order('display_order'),
+    sb.from('stages').select('id,name,display_order,model_id,price_per_piece,dept,is_support').order('display_order'),
     sb.from('clients').select('id,name,phone,notes').order('name'),
     sb.from('orders').select('*').order('order_no', {ascending: false}),
     sb.from('materials').select('id,model_id,name,quantity_per_piece,unit,notes').order('name'),
@@ -91,7 +91,9 @@ async function loadRef() {
   [S.ref.workers, S.ref.models, S.ref.stages, S.ref.clients, S.ref.orders, S.ref.materials, S.ref.assets] = r.map(x => x.data);
 }
 const byId = (list, id) => list.find(x => x.id === id);
-const lastStage = modelId => Math.max(0, ...S.ref.stages.filter(s => s.model_id === modelId).map(s => +s.display_order || 0));
+// finished pieces are counted on the last PRODUCTION stage of the model (support stages like bank prep never count)
+const lastStage = modelId => Math.max(0, ...S.ref.stages.filter(s => s.model_id === modelId && !s.is_support).map(s => +s.display_order || 0));
+const isSup = id => { const s = byId(S.ref.stages, id); return !!(s && s.is_support); };
 const openOrders = () => S.ref.orders.filter(o => o.status !== 'منتهي' && o.status !== 'ملغي');
 
 function dayNav() {
@@ -205,9 +207,9 @@ async function vProduction() {
   if (S.view !== 'production') return;
   if (error) { $('pList').textContent = errMsg(error); return; }
   const rows = data, money = can('money');
-  const cols = [['العامل', r => r.worker_name_snapshot], ['المرحلة', r => r.stage_name_snapshot + (r.model_name_snapshot ? ' · ' + r.model_name_snapshot : '')],
+  const cols = [['العامل', r => r.worker_name_snapshot], ['المرحلة', r => r.stage_name_snapshot + (isSup(r.stage_id) ? ' (مساعدة)' : '') + (r.model_name_snapshot ? ' · ' + r.model_name_snapshot : '')],
     ['الوقت', r => hm(r.start_time) + ' - ' + hm(r.end_time), 0, 1], ['ساعات', r => fmt(r.hours), 1], ['قطع', r => fmt(r.pieces), 1], ['مرفوض', r => fmt(r.rejected), 1],
-    ['قطعة/ساعة', r => r.hours > 0 ? fmt(r.pieces / r.hours, 1) : '', 1], ['أمر', r => r.order_no || '', 0, 1]];
+    ['قطعة/ساعة', r => r.hours > 0 && !isSup(r.stage_id) ? fmt(r.pieces / r.hours, 1) : '', 1], ['أمر', r => r.order_no || '', 0, 1]];
   if (money) cols.push(['تكلفة', r => fmt(r.hours * r.hourly_rate_snapshot), 1]);
   const P = rows.reduce((x, r) => x + Number(r.pieces), 0), R = rows.reduce((x, r) => x + Number(r.rejected), 0), H = rows.reduce((x, r) => x + Number(r.hours), 0);
   $('pList').innerHTML = table(rows, cols, {
@@ -240,7 +242,7 @@ function drawLogForm(rows) {
     const st = S.ref.stages.filter(s => (s.model_id || null) === m).sort((a, b) => (a.display_order || 0) - (b.display_order || 0));
     const last = m ? lastStage(m) : -1;
     $('pSt').innerHTML = (st.length ? '<option value="">اختار المرحلة</option>' : '<option value="">مفيش مراحل للموديل ده</option>') +
-      st.map(s => opt(s.id, (s.display_order ? s.display_order + '. ' : '') + s.name + (s.display_order > 0 && s.display_order === last ? ' (آخر مرحلة)' : ''), r && r.stage_id === s.id)).join('');
+      st.map(s => opt(s.id, (s.display_order ? s.display_order + '. ' : '') + s.name + (s.is_support ? ' (مساعدة)' : '') + (!s.is_support && s.display_order > 0 && s.display_order === last ? ' (آخر مرحلة)' : ''), r && r.stage_id === s.id)).join('');
     const oo = openOrders().filter(o => m && o.model_id === m);
     let html = '<option value="">بدون أمر</option>' + oo.map(o => opt(o.order_no, o.order_no + ' · ' + o.client_name_snapshot + ' · ' + fmt(o.quantity) + ' قطعة', r ? r.order_no === o.order_no : oo.length === 1)).join('');
     if (r && r.order_no && !oo.some(o => o.order_no === r.order_no)) html += opt(r.order_no, r.order_no, true);
@@ -360,7 +362,7 @@ function ordStats(o) {
   const no = String(o.order_no).trim().toLowerCase(), last = lastStage(o.model_id), t = {fin: 0, rej: 0, cost: 0, hrs: 0};
   S.oLogs.filter(l => String(l.order_no || '').trim().toLowerCase() === no).forEach(l => {
     const st = byId(S.ref.stages, l.stage_id), od = st ? (+st.display_order || 0) : (+l.stage_order_snapshot || 0);
-    t.rej += +l.rejected; t.hrs += +l.hours; t.cost += l.hours * l.hourly_rate_snapshot;
+    t.rej += +l.rejected; t.hrs += +l.hours; t.cost += l.hours * l.hourly_rate_snapshot; if (st && st.is_support) t.sup = (t.sup || 0) + l.hours * l.hourly_rate_snapshot;
     if (od > 0 && od === last) t.fin += +l.pieces;
   });
   t.mats = S.ref.materials.filter(m => m.model_id === o.model_id).map(m => {
@@ -418,7 +420,7 @@ function drawOrder(o) {
     '<p class="mute" style="margin:0">' + esc(o.client_name_snapshot || '') + ' · ' + esc(o.model_name_snapshot || '') + ' · من <span dir="ltr" class="nw">' + esc(o.order_date) + '</span>' + (o.due_date ? ' · تسليم <span dir="ltr" class="nw">' + esc(o.due_date) + '</span>' : '') + '</p>' +
     (o.notes ? '<p style="margin:6px 0 0">' + esc(o.notes) + '</p>' : '') +
     '<div class="kpis"><div class="kpi"><b>' + esc(fmt(q)) + '</b>المطلوب</div><div class="kpi key"><b>' + esc(fmt(t.fin)) + '</b>منتهي' + esc(pc(t.fin)) + '</div>' +
-    '<div class="kpi' + (t.rej ? ' bad' : '') + '"><b>' + esc(fmt(t.rej)) + '</b>مرفوض</div>' + (money ? '<div class="kpi"><b>' + esc(fmt(t.cost, 0)) + '</b>تكلفة المراحل (جنيه)</div>' : '') + '</div>';
+    '<div class="kpi' + (t.rej ? ' bad' : '') + '"><b>' + esc(fmt(t.rej)) + '</b>مرفوض</div>' + (money ? '<div class="kpi"><b>' + esc(fmt(t.cost, 0)) + '</b>تكلفة المراحل (جنيه)' + (t.sup ? '<br><span class="mute" style="font-size:13px">منها بنك ' + esc(fmt(t.sup, 0)) + '</span>' : '') + '</div>' : '') + '</div>';
   if (can('ordW')) h += '<div class="row2"><div class="fld"><label for="oSt">الحالة</label><select id="oSt">' + STATUSES.map(s => opt(s, s, s === o.status)).join('') + '</select></div>' +
     '<div class="fld"><label for="oDue">تاريخ التسليم</label><input type="date" id="oDue" value="' + esc(o.due_date || '') + '"></div></div>' +
     '<div class="acts"><button class="ghost" id="oUpd">حفظ الحالة والتاريخ</button>' + (can('ordD') ? '<button class="danger" id="oDel">حذف</button>' : '') + '</div>';
@@ -461,8 +463,8 @@ const ENT = {
     f: [['code', 'الكود', 'text'], ['name', 'الاسم', 'text', 1], ['dept', 'القسم', 'select:DEPTS'], ['hourly_rate', 'سعر الساعة (جنيه)', 'number', 1, 'money'], ['active_status', 'الحالة', 'select:ACTIVE', 1]],
     title: r => wName(r), sub: r => [r.dept, r.active_status].filter(Boolean).join(' · '), num: r => can('money') ? fmt(r.hourly_rate) + ' ج/ساعة' : ''},
   stages: {t: 'المراحل', one: 'مرحلة', w: ['owner', 'manager', 'supervisor'], d: ['owner', 'manager'], byModel: 1,
-    f: [['model_id', 'الموديل', 'ref:models'], ['display_order', 'الترتيب في الخط', 'number', 1], ['name', 'اسم المرحلة', 'text', 1], ['dept', 'القسم', 'select:DEPTS'], ['price_per_piece', 'سعر المرحلة للقطعة (جنيه)', 'number']],
-    title: r => (r.display_order ? r.display_order + '. ' : '') + r.name, sub: r => r.dept || '', num: r => +r.price_per_piece ? fmt(r.price_per_piece) + ' ج/قطعة' : ''},
+    f: [['model_id', 'الموديل', 'ref:models'], ['display_order', 'الترتيب في الخط', 'number', 1], ['name', 'اسم المرحلة', 'text', 1], ['dept', 'القسم', 'select:DEPTS'], ['is_support', 'نوع المرحلة', 'yesno:مساعدة (بنك / تحضير، مش بتطلّع قطع)|إنتاج'], ['price_per_piece', 'سعر المرحلة للقطعة (جنيه)', 'number']],
+    title: r => (r.display_order ? r.display_order + '. ' : '') + r.name, sub: r => [r.dept, r.is_support ? 'مساعدة' : ''].filter(Boolean).join(' · '), num: r => +r.price_per_piece ? fmt(r.price_per_piece) + ' ج/قطعة' : ''},
   models: {t: 'الموديلات', one: 'موديل', w: ['owner', 'manager'], d: ['owner', 'manager'],
     f: [['code', 'كود الموديل', 'text'], ['name', 'اسم الموديل', 'text', 1], ['client_id', 'العميل', 'ref:clients'], ['price_per_piece', 'سعر التصنيع للقطعة (جنيه)', 'number', 1, 'money']],
     title: r => r.name + (r.code ? ' (' + r.code + ')' : ''), sub: r => ((byId(S.ref.clients, r.client_id) || {}).name || '') + ' · ' + S.ref.stages.filter(s => s.model_id === r.id).length + ' مرحلة · ' + S.ref.materials.filter(m => m.model_id === r.id).length + ' لوازم', num: r => can('money') ? fmt(r.price_per_piece) + ' ج' : ''},
@@ -528,12 +530,14 @@ function drawDataForm(rows, canW) {
     if (t === 'text') return '<div class="fld">' + lab + '<input type="text" autocomplete="off" id="' + id + '" value="' + esc(val(k)) + '"></div>';
     if (t === 'number') return '<div class="fld">' + lab + '<input type="number" inputmode="decimal" step="any" min="0" id="' + id + '" value="' + esc(val(k)) + '"></div>';
     if (t === 'date') return '<div class="fld">' + lab + '<input type="date" id="' + id + '" value="' + esc(val(k)) + '"></div>';
+    if (t.startsWith('yesno:')) { const [yes, no] = t.slice(6).split('|'); return '<div class="fld">' + lab + '<select id="' + id + '">' + opt('false', no, !val(k)) + opt('true', yes, !!val(k)) + '</select></div>'; }
     const [kind, src] = t.split(':'), items = kind === 'select' ? LISTS[src].map(x => [x, x]) : S.ref[src].map(x => [x.id, x.name]);
     return '<div class="fld">' + lab + '<select id="' + id + '">' + (req ? '' : opt('', '—', val(k) === '')) + items.map(([a, b]) => opt(a, b, String(val(k)) === String(a))).join('') + '</select></div>';
   }).join('') + (S.ent === 'stages' ? '<p class="hint">بعد الحفظ الترتيب بيزيد لوحده، فتقدر تكتب مراحل الخط ورا بعض بسرعة. آخر رقم ترتيب في الموديل هو المرحلة اللي بيتحسب منها المنتج المنتهي.</p>' : '') +
     '<div class="acts"><button id="dSave">' + (r ? 'حفظ التعديل' : 'إضافة') + '</button>' + (r ? '<button class="ghost" id="dCancel">إلغاء</button>' : '') + '</div>' +
     (!r && e.byModel ? bulkHtml() : '');
   if (r) $('dCancel').onclick = () => { S.edit = null; drawData(); };
+  if (S.ent === 'stages' && $('x_dept') && $('x_is_support')) $('x_dept').onchange = () => { $('x_is_support').value = $('x_dept').value === 'بنك' ? 'true' : 'false'; };
   if (!r && e.byModel) bindBulk(rows);
   $('dSave').onclick = async () => {
     const p = {};
@@ -541,7 +545,7 @@ function drawDataForm(rows, canW) {
       if (flag === 'money' && !money) continue;
       const raw = $('x_' + k).value.trim();
       if (req && raw === '') return toast('اكتب ' + l.replace(/ \(.*\)$/, '') + '.', true);
-      p[k] = t === 'number' ? (raw === '' ? 0 : Number(raw)) : (raw === '' ? null : raw);
+      p[k] = t.startsWith('yesno:') ? raw === 'true' : t === 'number' ? (raw === '' ? 0 : Number(raw)) : (raw === '' ? null : raw);
       if (t === 'number' && (isNaN(p[k]) || p[k] < 0)) return toast(l + ': رقم مش صحيح.', true);
     }
     if (S.ent === 'workers' && p.code && S.ref.workers.some(x => x.id !== (r && r.id) && String(x.code || '').trim() === p.code)) return toast('الكود ' + p.code + ' مستخدم لعامل تاني.', true);
@@ -618,7 +622,7 @@ function parseBulk(rows) {
       const dept = z[1] ? (DEPTS.find(d => norm(d) === norm(z[1])) || z[1]) : null, price = z[2] ? Number(z[2].replace(',', '.')) : 0;
       if (dept && !DEPTS.includes(dept)) { errs.push('سطر ' + (i + 1) + ': القسم «' + dept + '» مش من الأقسام'); return; }
       if (isNaN(price) || price < 0) { errs.push('سطر ' + (i + 1) + ': السعر مش رقم'); return; }
-      out.push({model_id: S.entModel || null, display_order: ++n, name, dept, price_per_piece: price});
+      out.push({model_id: S.entModel || null, display_order: ++n, name, dept, price_per_piece: price, is_support: dept === 'بنك'});
     } else {
       const q = z[1] ? Number(z[1].replace(',', '.')) : 0;
       if (isNaN(q) || q < 0) { errs.push('سطر ' + (i + 1) + ': الكمية مش رقم'); return; }
@@ -910,21 +914,27 @@ async function drawReports() {
   body.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { R.mode = b.dataset.rm; drawReports(); });
   const mv = n => { const d = parseDay(R.ref); if (R.mode === 'week') d.setDate(d.getDate() + 7 * n); else { d.setDate(1); d.setMonth(d.getMonth() + n); } R.ref = ymd(d); drawReports(); };
   $('rpPrev').onclick = () => mv(-1); $('rpNext').onclick = () => mv(1);
-  const {data: logs, error} = await sb.from('production_logs').select('work_date,stage_id,model_id,model_name_snapshot,stage_order_snapshot,pieces,rejected,hours,hourly_rate_snapshot').gte('work_date', a).lte('work_date', z);
+  const {data: logs, error} = await sb.from('production_logs').select('work_date,worker_id,worker_name_snapshot,stage_id,model_id,model_name_snapshot,stage_order_snapshot,pieces,rejected,hours,hourly_rate_snapshot').gte('work_date', a).lte('work_date', z);
   if (S.view !== 'money' || S.msub !== 'reports') return;
   if (error) { $('rpBody').textContent = errMsg(error); return; }
-  const inP = d => d >= a && d <= z, P = {}, D = {}, C = {}, dd = k => D[k] || (D[k] = {fin: 0, lab: 0, exp: 0, dl: 0, pay: 0});
+  const inP = d => d >= a && d <= z, P = {}, D = {}, C = {}, W = {}, dd = k => D[k] || (D[k] = {fin: 0, lab: 0, exp: 0, dl: 0, pay: 0});
   let TL = 0, TF = 0, TJ = 0, TE = 0, TR = 0, TA = 0, TC = 0, LA = 0;
   logs.forEach(r => {
     const st = byId(S.ref.stages, r.stage_id), m = (st ? st.model_id : r.model_id) || '', o = st ? (+st.display_order || 0) : (+r.stage_order_snapshot || 0), lb = r.hours * r.hourly_rate_snapshot;
-    const mo = byId(S.ref.models, m), p = P[m] || (P[m] = {n: m ? ((mo || {}).name || r.model_name_snapshot || 'موديل') : 'بدون موديل', pr: mo ? +mo.price_per_piece : 0, fin: 0, rej: 0, lab: 0});
-    p.lab += lb; p.rej += +r.rejected; LA += lb; TJ += +r.rejected; dd(r.work_date);
+    const mo = byId(S.ref.models, m), p = P[m] || (P[m] = {id: m, n: m ? ((mo || {}).name || r.model_name_snapshot || 'موديل') : 'بدون موديل', pr: mo ? +mo.price_per_piece : 0, fin: 0, rej: 0, lab: 0, dir: 0, dirH: 0, sup: 0});
+    const sup = !!(st && st.is_support);
+    p.lab += lb; if (sup) p.sup += lb; else { p.dir += lb; p.dirH += +r.hours; } p.rej += +r.rejected; LA += lb; TJ += +r.rejected; dd(r.work_date);
+    const wk = W[r.worker_id] || (W[r.worker_id] = {n: r.worker_name_snapshot, h: 0, pc: 0, rj: 0, sh: 0}); if (sup) wk.sh += +r.hours; else { wk.h += +r.hours; wk.pc += +r.pieces; wk.rj += +r.rejected; }
     if (o > 0 && m && o === lastStage(m)) { p.fin += +r.pieces; TF += +r.pieces; dd(r.work_date).fin += +r.pieces; }
   });
   S.M.attendance.filter(r => inP(r.work_date)).forEach(r => { const c = r.hours * r.hourly_rate_snapshot; TL += c; dd(r.work_date).lab += c; });
   S.M.expenses.filter(r => inP(r.expense_date)).forEach(r => { const x = xk(r); if (x === 'adv') { TA += +r.amount; return; } if (x === 'cli') { TC += +r.amount; return; }
     const k = r.category || 'أخرى'; TE += +r.amount; C[k] = (C[k] || 0) + +r.amount; dd(r.expense_date).exp += +r.amount; });
   Object.values(P).forEach(p => { p.rev = p.fin * p.pr; TR += p.rev; });
+  // indirect pool = attendance wages not logged on a model's stages (bank, setup, idle, unlogged time), spread by direct machine hours
+  const MP = Object.values(P).filter(p => p.id), logged = MP.reduce((x, p) => x + p.dir + p.sup, 0), pool = Math.max(0, TL - logged);
+  const H = MP.reduce((x, p) => x + p.dirH, 0), F = MP.reduce((x, p) => x + p.fin, 0);
+  MP.forEach(p => { p.alloc = pool * (H > 0 ? p.dirH / H : F > 0 ? p.fin / F : 0); p.full = p.dir + p.sup + p.alloc; p.unit = p.fin > 0 ? p.full / p.fin : null; p.profit = p.rev - p.full; });
   const dl = S.M.deliveries.filter(r => inP(r.delivery_date)), pm = S.M.payments.filter(r => inP(r.payment_date)), DM = {}, DC = {};
   let DQ = 0, DA = 0, PA = 0;
   dl.forEach(r => { DQ += +r.quantity; DA += +r.amount_snapshot; dd(r.delivery_date).dl += +r.quantity;
@@ -939,7 +949,14 @@ async function drawReports() {
     (TA ? k(money(TA), 'مدفوع لعمال (من الأجور، مش مصروف)') : '') + (TC ? k(money(TC), 'مصروفات على حساب عملاء') : '') + '</div>';
   if (LA > 0 && TL === 0) h += '<p class="hint" style="color:var(--bad)">تنبيه: فيه إنتاج متسجل في الفترة بس مفيش حضور، فالعمالة صفر والربح مبالغ فيه.</p>';
   else if (LA > 0) h += '<p class="hint">تكلفة ساعات المراحل المسجّلة ' + esc(money(LA)) + ' مقابل أجور الحضور ' + esc(money(TL)) + ' (الفرق = ساعات حضور من غير تسجيل على مراحل).</p>';
-  h += '<div class="grid"><section class="box"><h2>المنتجات المنتهية</h2>' + table(Object.values(P).sort((x, y) => y.fin - x.fin), [['الموديل', p => p.n], ['منتهي', p => fmt(p.fin), 1], ['مرفوض', p => fmt(p.rej), 1], ['الإيراد', p => p.pr ? money(p.rev) : 'مفيش سعر', 1], ['تكلفة المراحل', p => money(p.lab), 1]]) + '</section>';
+  h += '<div class="grid"><section class="box"><h2>تكلفة وربح كل موديل</h2>' + table(MP.sort((x, y) => y.fin - x.fin), [['الموديل', p => p.n], ['منتهي', p => fmt(p.fin), 1], ['مرفوض', p => fmt(p.rej), 1],
+    ['مراحل مباشرة', p => money(p.dir), 1], ['بنك متسجل', p => money(p.sup), 1], ['نصيبه من البنك والوقت الغير متسجل', p => money(p.alloc), 1], ['التكلفة الكاملة', p => money(p.full), 1],
+    ['تكلفة القطعة', p => p.unit === null ? '' : money(p.unit), 1], ['الإيراد', p => p.pr ? money(p.rev) : 'مفيش سعر', 1], ['الربح', p => p.pr ? money(p.profit) : '', 1]], {empty: 'مفيش إنتاج على موديلات في الفترة.'}) +
+    '<p class="hint">نصيب البنك = أجور الحضور اللي مش متسجلة على مراحل موديل (' + esc(money(pool)) + ')، متوزّعة على الموديلات حسب ساعات المكن المباشرة لكل موديل' + (H > 0 ? '' : ' (ولأن مفيش ساعات مباشرة متسجلة اتوزّعت بعدد القطع المنتهية)') + '. الربح هنا قبل مصروفات المصنع.</p></section>';
+  const WL = Object.values(W);
+  if (WL.length) h += '<section class="box"><h2>تقييم العمال</h2>' + table(WL.sort((x, y) => (y.h ? y.pc / y.h : 0) - (x.h ? x.pc / x.h : 0)), [['العامل', w => w.n], ['ساعات إنتاج', w => fmt(w.h), 1], ['قطع', w => fmt(w.pc), 1],
+    ['قطعة/ساعة', w => w.h > 0 ? fmt(w.pc / w.h, 1) : '', 1], ['مرفوض %', w => w.pc + w.rj > 0 ? fmt(w.rj / (w.pc + w.rj) * 100, 1) : '', 1], ['ساعات بنك ومساعدة', w => w.sh ? fmt(w.sh) : '', 1]]) +
+    '<p class="hint">عامل البنك بيتقيّم بساعاته على الأوامر، مش بعدد القطع.</p></section>';
   if (dl.length) h += '<section class="box"><h2>التسليمات حسب الموديل</h2>' + table(Object.values(DM).sort((x, y) => y.q - x.q), [['الموديل', m => m.n], ['الكمية', m => fmt(m.q), 1], ['القيمة', m => money(m.v), 1]]) +
     '<h3 style="margin-top:14px">حسب العميل</h3>' + table(Object.values(DC).sort((x, y) => y.q - x.q), [['العميل', c => c.n], ['الكمية', c => fmt(c.q), 1], ['القيمة', c => money(c.v), 1]]) + '</section>';
   if (Object.keys(C).length) h += '<section class="box"><h2>المصروفات حسب البند</h2>' + table(Object.keys(C).sort((x, y) => C[y] - C[x]), [['البند', c => c], ['المبلغ', c => money(C[c]), 1]]) + '</section>';
