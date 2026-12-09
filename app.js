@@ -234,6 +234,7 @@ function drawLogForm(rows) {
     '<div class="row2"><div class="fld"><label for="pP">القطع اللي خلّصها</label><input type="number" inputmode="numeric" min="0" id="pP" value="' + esc(r ? +r.pieces : '') + '"></div>' +
     '<div class="fld"><label for="pR">المرفوض</label><input type="number" inputmode="numeric" min="0" id="pR" value="' + esc(r ? +r.rejected : '') + '"></div></div>' +
     '<div class="acts"><button id="pSave">' + (r ? 'حفظ التعديل' : 'حفظ') + '</button>' + (r ? '<button class="ghost" id="pCancel">إلغاء</button>' : '') + '</div>';
+  if (!r) { f.insertAdjacentHTML('afterbegin', voiceHtml()); bindVoice(); }
   const fillStages = () => {
     const m = $('pM').value || null;
     const st = S.ref.stages.filter(s => (s.model_id || null) === m).sort((a, b) => (a.display_order || 0) - (b.display_order || 0));
@@ -262,6 +263,79 @@ function drawLogForm(rows) {
     mem('pS', p.end_time); mem('pE', '');
     toast(r ? 'اتعدّل.' : 'اتسجل.');
     S.edit = null; vProduction();
+  };
+}
+
+
+// ---------- voice entry for production (speech -> text -> entries to confirm -> save) ----------
+const MIC = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>';
+function voiceHtml() {
+  const sr = !!(window.SpeechRecognition || window.webkitSpeechRecognition);
+  return '<div class="voice"><h2 style="margin-bottom:4px">سجّل بصوتك</h2><p class="hint" style="margin-top:0">قول مثلاً: «أحمد حلوان، مرحلة 12، من 8 لـ 12، 40 قطعة، 2 مرفوض». وتقدر تقول كذا عامل ورا بعض: «مرحلة 3 من 8 لـ 4، بهاء 50 قطعة، فارس 35 قطعة». رقم المرحلة أدق من اسمها.</p>' +
+    (sr ? '<button class="mic" id="vMic" type="button">' + MIC + '<span>ابدأ الكلام</span></button>' : '<p class="hint">المتصفح ده مش بيدعم التسجيل المباشر. افتح اللينك من Safari، أو دوس على المايك اللي في الكيبورد واتكلم جوه الخانة.</p>') +
+    '<div class="fld"><label for="vTxt">الكلام</label><textarea id="vTxt" rows="3" placeholder="الكلام هيظهر هنا، وتقدر تصلّحه"></textarea></div>' +
+    '<div class="acts"><button class="ghost" id="vGo" type="button">افهم الكلام</button></div><div id="vOut"></div></div>';
+}
+function bindVoice() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  $('vGo').onclick = runVoice;
+  if (!SR || !$('vMic')) return;
+  let rec = null, base = '';
+  $('vMic').onclick = () => {
+    if (rec) { rec.stop(); return; }
+    rec = new SR(); rec.lang = 'ar-EG'; rec.interimResults = true; rec.continuous = true;
+    base = $('vTxt').value.trim(); base = base ? base + ' ' : '';
+    rec.onresult = e => { let fin = '', tmp = ''; for (let i = 0; i < e.results.length; i++) { const x = e.results[i][0].transcript; if (e.results[i].isFinal) fin += x + ' '; else tmp += x; } $('vTxt').value = base + fin + tmp; };
+    rec.onerror = e => { toast(e.error === 'not-allowed' || e.error === 'service-not-allowed' ? 'اسمح للمتصفح يستخدم المايك من الإعدادات.' : e.error === 'no-speech' ? 'مسمعتش حاجة. جرّب تاني وقرّب الموبايل.' : 'التسجيل وقف: ' + e.error, true); };
+    rec.onend = () => { rec = null; const b = $('vMic'); if (b) { b.classList.remove('rec'); b.querySelector('span').textContent = 'ابدأ الكلام'; } if ($('vTxt') && $('vTxt').value.trim()) runVoice(); };
+    try { rec.start(); $('vMic').classList.add('rec'); $('vMic').querySelector('span').textContent = 'بسمعك… دوس لما تخلص'; } catch (e) { rec = null; bad(e); }
+  };
+}
+function runVoice() {
+  const txt = $('vTxt').value.trim(); if (!txt) return toast('قول أو اكتب الجملة الأول.', true);
+  const ctx = {workers: S.ref.workers.filter(w => w.active_status !== 'متوقف'), models: S.ref.models, stages: S.ref.stages, orders: openOrders(), defaultModel: $('pM') ? $('pM').value || null : null};
+  S.vEntries = window.CarryVoice.parse(txt, ctx).map(e => (e.order_no || (e.order_no = ((oo => oo.length === 1 ? oo[0].order_no : '')(openOrders().filter(o => o.model_id === e.model_id)))), e));
+  drawVoiceCards();
+}
+function drawVoiceCards() {
+  const E = S.vEntries || [], out = $('vOut');
+  if (!E.length) { out.innerHTML = ''; return; }
+  out.innerHTML = '<p class="hint">راجع قبل الحفظ' + (E.length > 1 ? ' (' + E.length + ' سجلات)' : '') + ':</p>' + E.map((e, i) => {
+    const stg = S.ref.stages.filter(s => (s.model_id || '') === (e.model_id || '')).sort((a, b) => (a.display_order || 0) - (b.display_order || 0));
+    const oo = openOrders().filter(o => o.model_id === e.model_id);
+    return '<div class="vcard' + (e.issues.length ? ' warn' : '') + '" data-vi="' + i + '">' + (e.issues.length ? '<p class="iss">' + esc(e.issues.join(' · ')) + '</p>' : '') +
+      '<div class="row3 wm"><div class="fld"><label>العامل</label><select data-k="worker_id">' + opt('', 'اختار', !e.worker_id) + S.ref.workers.filter(w => w.active_status !== 'متوقف').map(w => opt(w.id, wName(w), w.id === e.worker_id)).join('') + '</select></div>' +
+      '<div class="fld"><label>الموديل</label><select data-k="model_id">' + S.ref.models.map(m => opt(m.id, m.name, m.id === e.model_id)).join('') + opt('', 'بدون موديل', !e.model_id) + '</select></div></div>' +
+      '<div class="fld"><label>المرحلة</label><select data-k="stage_id">' + opt('', 'اختار', !e.stage_id) + stg.map(s => opt(s.id, (s.display_order ? s.display_order + '. ' : '') + s.name, s.id === e.stage_id)).join('') + '</select></div>' +
+      '<div class="row3"><div class="fld"><label>من</label><input type="time" data-k="start_time" value="' + esc(e.start_time) + '"></div><div class="fld"><label>إلى</label><input type="time" data-k="end_time" value="' + esc(e.end_time) + '"></div>' +
+      '<div class="fld"><label>قطع</label><input type="number" inputmode="numeric" min="0" data-k="pieces" value="' + esc(e.pieces ?? '') + '"></div><div class="fld"><label>مرفوض</label><input type="number" inputmode="numeric" min="0" data-k="rejected" value="' + esc(e.rejected ?? 0) + '"></div></div>' +
+      '<div class="fld"><label>أمر التصنيع</label><select data-k="order_no">' + opt('', 'بدون أمر', !e.order_no) + oo.map(o => opt(o.order_no, o.order_no + ' · ' + o.client_name_snapshot, o.order_no === e.order_no)).join('') + (e.order_no && !oo.some(o => o.order_no === e.order_no) ? opt(e.order_no, e.order_no, true) : '') + '</select></div>' +
+      '<div class="acts"><button class="ghost sm" data-vx="' + i + '" type="button">شيل ده</button></div></div>';
+  }).join('') + '<div class="acts"><button id="vSave" type="button">حفظ ' + (E.length > 1 ? 'الكل (' + E.length + ')' : '') + '</button></div>';
+  out.querySelectorAll('[data-vi]').forEach(card => {
+    const i = +card.dataset.vi;
+    card.querySelectorAll('[data-k]').forEach(el => el.onchange = () => {
+      const k = el.dataset.k; S.vEntries[i][k] = el.type === 'number' ? (el.value === '' ? null : Number(el.value)) : el.value;
+      if (k === 'model_id') { S.vEntries[i].stage_id = ''; S.vEntries[i].order_no = ''; drawVoiceCards(); }
+    });
+  });
+  out.querySelectorAll('[data-vx]').forEach(b => b.onclick = () => { S.vEntries.splice(+b.dataset.vx, 1); drawVoiceCards(); });
+  $('vSave').onclick = async () => {
+    // read current values from the cards
+    const rows = [];
+    for (const [i, e] of S.vEntries.entries()) {
+      const card = out.querySelector('[data-vi="' + i + '"]'), g = k => card.querySelector('[data-k="' + k + '"]').value;
+      const p = {work_date: S.day, worker_id: g('worker_id'), stage_id: g('stage_id'), order_no: g('order_no') || null, start_time: g('start_time'), end_time: g('end_time'), pieces: Number(g('pieces') || 0), rejected: Number(g('rejected') || 0)};
+      if (!g('model_id')) p.model_id = null;
+      if (!p.worker_id || !p.stage_id || !p.start_time || !p.end_time || g('pieces') === '') return toast('كمّل السجل رقم ' + (i + 1) + ': العامل والمرحلة والوقت والقطع.', true);
+      rows.push(p);
+    }
+    $('vSave').disabled = true;
+    const {data, error} = await sb.from('production_logs').insert(rows).select('id');
+    if ($('vSave')) $('vSave').disabled = false;
+    if (error) return bad(error);
+    toast('اتسجل ' + data.length + (data.length > 1 ? ' سجلات.' : ' سجل.'));
+    S.vEntries = null; vProduction();
   };
 }
 

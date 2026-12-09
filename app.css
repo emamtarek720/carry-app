@@ -101,3 +101,16 @@ tfoot td{font-weight:700;border-bottom:0}
   .stack tfoot tr{display:grid}
   .stack tr.sel{background:var(--card)}.stack tr.sel td{background:transparent}
 }
+
+/* voice entry */
+.voice{border:1px dashed var(--line);border-radius:14px;padding:14px;margin-bottom:16px;background:var(--bg)}
+.mic{display:inline-flex;align-items:center;gap:8px}
+.mic svg{width:20px;height:20px}
+.mic.rec{background:var(--bad);border-color:var(--bad);color:#fff;animation:pulse 1.2s infinite}
+@keyframes pulse{50%{opacity:.7}}
+.vcard{border:1px solid var(--line);border-radius:12px;padding:12px;margin-top:10px;background:var(--card)}
+.vcard.warn{border-color:var(--bad)}
+.vcard .iss{color:var(--bad);font-size:14px;margin:0 0 6px}
+.vcard .row3{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.vcard .fld{margin-top:8px}
+@media(max-width:480px){.vcard .row3.wm{grid-template-columns:1fr}}
