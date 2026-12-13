@@ -85,10 +85,12 @@ async function loadRef() {
     sb.from('clients').select('id,name,phone,notes').order('name'),
     sb.from('orders').select('*').order('order_no', {ascending: false}),
     sb.from('materials').select('id,model_id,name,quantity_per_piece,unit,notes').order('name'),
-    sb.from('assets').select('*').order('name')
+    sb.from('assets').select('*').order('name'),
+    sb.from('departments').select('*').order('display_order').order('name')
   ]);
   const e = r.find(x => x.error); if (e) throw e.error;
-  [S.ref.workers, S.ref.models, S.ref.stages, S.ref.clients, S.ref.orders, S.ref.materials, S.ref.assets] = r.map(x => x.data);
+  [S.ref.workers, S.ref.models, S.ref.stages, S.ref.clients, S.ref.orders, S.ref.materials, S.ref.assets, S.ref.departments] = r.map(x => x.data);
+  DEPTS.splice(0, DEPTS.length, ...S.ref.departments.map(d => d.name));
 }
 const byId = (list, id) => list.find(x => x.id === id);
 // finished pieces are counted on the last PRODUCTION stage of the model (support stages like bank prep never count)
@@ -456,9 +458,13 @@ function drawOrder(o) {
 
 
 // ---------- view: master data (workers, stages, models, materials, clients) ----------
-const DEPTS = ['مكنة', 'تشطيب وجودة', 'بنك', 'إدارة'];
+const DEPTS = []; // filled from the departments list in the database (loadRef)
 // field: [key, label, type, required, flag]; type: text | number | select:<list> | ref:<refList>; flag 'money' = hidden from roles without money
 const ENT = {
+  departments: {t: 'الأقسام', one: 'قسم', w: ['owner', 'manager'], d: ['owner', 'manager'],
+    f: [['name', 'اسم القسم', 'text', 1], ['display_order', 'الترتيب في القايمة', 'number']],
+    title: r => r.name, sub: r => { const w = S.ref.workers.filter(x => x.dept === r.name).length, st = S.ref.stages.filter(x => x.dept === r.name).length; return (w ? w + ' عامل' : '') + (w && st ? ' · ' : '') + (st ? st + ' مرحلة' : '') || 'مش مستخدم لسه'; },
+    num: () => ''},
   workers: {t: 'العمال', one: 'عامل', w: ['owner', 'manager', 'accountant'], d: ['owner', 'manager', 'accountant'],
     f: [['code', 'الكود', 'text'], ['name', 'الاسم', 'text', 1], ['dept', 'القسم', 'select:DEPTS'], ['hourly_rate', 'سعر الساعة (جنيه)', 'number', 1, 'money'], ['active_status', 'الحالة', 'select:ACTIVE', 1]],
     title: r => wName(r), sub: r => [r.dept, r.active_status].filter(Boolean).join(' · '), num: r => can('money') ? fmt(r.hourly_rate) + ' ج/ساعة' : ''},
@@ -484,7 +490,7 @@ if (!S.ent) S.ent = 'workers';
 async function vData() {
   const v = $('view');
   v.innerHTML = '<div class="head"><h1>البيانات الأساسية</h1></div><div class="seg" role="group" aria-label="النوع">' +
-    Object.keys(ENT).concat('users').filter(entVisible).map(k => '<button data-e="' + k + '" aria-pressed="' + (S.ent === k) + '">' + esc(k === 'users' ? 'المستخدمين' : ENT[k].t) + '</button>').join('') + '</div>' +
+    ['workers', 'departments'].concat(Object.keys(ENT).filter(k => k !== 'workers' && k !== 'departments'), 'users').filter(entVisible).map(k => '<button data-e="' + k + '" aria-pressed="' + (S.ent === k) + '">' + esc(k === 'users' ? 'المستخدمين' : ENT[k].t) + '</button>').join('') + '</div>' +
     '<div class="split"><section class="box form" id="dForm"></section><section class="box"><div id="dList"><p class="mute">بيحمّل…</p></div></section></div>';
   v.querySelectorAll('[data-e]').forEach(b => b.onclick = () => { S.ent = b.dataset.e; S.edit = null; vData(); });
   if (!entVisible(S.ent)) S.ent = 'workers';
@@ -531,6 +537,7 @@ function drawDataForm(rows, canW) {
     if (S.ent === 'workers') defs.active_status = 'شغال';
     if (S.ent === 'materials') defs.unit = 'قطعة';
     if (S.ent === 'assets') defs.status = 'شغال';
+    if (S.ent === 'departments') defs.display_order = S.ref.departments.reduce((x, d) => Math.max(x, +d.display_order || 0), 0) + 1;
   }
   const val = k => r ? (r[k] ?? '') : (defs[k] ?? '');
   f.innerHTML = '<h2>' + (r ? 'تعديل ' + esc(e.one) : 'إضافة ' + esc(e.one)) + '</h2>' + e.f.filter(x => x[4] !== 'money' || money).map(([k, l, t, req]) => {
@@ -599,10 +606,21 @@ function spokenToBulk(txt, stages) {
   return parts.map(p => {
     let name = p, a = '', b = '';
     if (stages) {
-      const dm = DEPTS.find(d => new RegExp('(?:^|\\s)(?:قسم\\s*|ال)?' + n(d).replace(/ /g, '\\s*') + '(?=\\s|$)').test(n(p)));
-      const pm = V.prep(p).match(/(?:سعر|بسعر|السعر)\s*(\d+(?:\.\d+)?)(?:\s*(?:و\s*)?(نص|ربع))?/) || V.prep(p).match(/(\d+(?:\.\d+)?)(?:\s*(?:و\s*)?(نص|ربع))?\s*جنيه/);
+      // department: prefer the one said after the word "قسم", then the longest name, then the one said last; the first word of the sentence belongs to the stage name
       const flex = w => w.replace(/[ةه]/g, '[ةه]').replace(/[اأإآ]/g, '[اأإآ]');
-      if (dm) { a = dm; name = name.replace(new RegExp('(?:قسم\\s+)?(?:ال)?' + dm.split(' ').map(flex).join('\\s+') + '(?=\\s|$)'), ' '); }
+      let best = null;
+      [...DEPTS].sort((x, y) => y.length - x.length).forEach(d => {
+        const re = new RegExp('(قسم\\s+)?(?:ال)?' + d.split(' ').map(flex).join('\\s+') + '(?=\\s|$|[،,.])', 'g'); let m;
+        while ((m = re.exec(p))) {
+          if (m.index > 0 && !/\s/.test(p[m.index - 1])) continue;
+          if (!m[1] && m.index === 0) continue;
+          const score = (m[1] ? 1e6 : 0) + d.length * 1e3 + m.index;
+          if (!best || score > best.score) best = {d, i: m.index, len: m[0].length, score};
+        }
+      });
+      if (best) { a = best.d; name = (p.slice(0, best.i) + ' ' + p.slice(best.i + best.len)); }
+      const pp = V.prep(p), pm0 = pp.match(/(?:سعر|بسعر|السعر)\s*(\d+(?:\.\d+)?|نص|ربع)(?:\s*(?:و\s*)?(نص|ربع))?/) || pp.match(/(\d+(?:\.\d+)?|نص|ربع)(?:\s*(?:و\s*)?(نص|ربع))?\s*جنيه/);
+      const pm = pm0 ? [pm0[0], pm0[1] === 'نص' ? '0.5' : pm0[1] === 'ربع' ? '0.25' : pm0[1], pm0[2]] : null;
       if (pm) { b = String(+pm[1] + (pm[2] === 'نص' ? 0.5 : pm[2] === 'ربع' ? 0.25 : 0)); const r1 = /(?:بسعر|السعر|سعر)\s*\S+(?:\s*(?:و\s*)?(?:نص|ربع))?(?:\s*جني[هة])?/; name = r1.test(name) ? name.replace(r1, ' ') : name.replace(/\S+\s*(?:و\s*)?(?:نص|ربع)?\s*جني[هة]/, ' '); }
     } else {
       const qm = V.prep(p).match(/(?:كميه|الكميه|بكميه)\s*(\d+(?:\.\d+)?|نص|ربع)\s*(\S+)?/);
