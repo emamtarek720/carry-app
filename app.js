@@ -467,7 +467,7 @@ const ENT = {
     title: r => (r.display_order ? r.display_order + '. ' : '') + r.name, sub: r => [r.dept, r.is_support ? 'مساعدة' : ''].filter(Boolean).join(' · '), num: r => +r.price_per_piece ? fmt(r.price_per_piece) + ' ج/قطعة' : ''},
   models: {t: 'الموديلات', one: 'موديل', w: ['owner', 'manager'], d: ['owner', 'manager'],
     f: [['code', 'كود الموديل', 'text'], ['name', 'اسم الموديل', 'text', 1], ['client_id', 'العميل', 'ref:clients'], ['price_per_piece', 'سعر التصنيع للقطعة (جنيه)', 'number', 1, 'money']],
-    title: r => r.name + (r.code ? ' (' + r.code + ')' : ''), sub: r => ((byId(S.ref.clients, r.client_id) || {}).name || '') + ' · ' + S.ref.stages.filter(s => s.model_id === r.id).length + ' مرحلة · ' + S.ref.materials.filter(m => m.model_id === r.id).length + ' لوازم', num: r => can('money') ? fmt(r.price_per_piece) + ' ج' : ''},
+    title: r => r.name + (r.code ? ' (' + r.code + ')' : ''), sub: r => ((byId(S.ref.clients, r.client_id) || {}).name || '') + ' · ' + S.ref.stages.filter(s => s.model_id === r.id).length + ' مرحلة بمجموع ' + fmt(S.ref.stages.filter(s => s.model_id === r.id).reduce((x, s) => x + (+s.price_per_piece || 0), 0)) + ' ج · ' + S.ref.materials.filter(m => m.model_id === r.id).length + ' لوازم', num: r => can('money') ? fmt(r.price_per_piece) + ' ج' : ''},
   materials: {t: 'لوازم الموديل', one: 'لازمة', w: ['owner', 'manager', 'supervisor'], d: ['owner', 'manager'], byModel: 1,
     f: [['model_id', 'الموديل', 'ref:models', 1], ['name', 'اسم الخامة / اللازمة', 'text', 1], ['quantity_per_piece', 'الكمية للقطعة الواحدة', 'number', 1], ['unit', 'الوحدة (متر، قطعة، سم…)', 'text'], ['notes', 'ملاحظات', 'text']],
     title: r => r.name, sub: r => r.notes || '', num: r => fmt(r.quantity_per_piece, 4) + ' ' + (r.unit || '')},
@@ -500,6 +500,14 @@ function drawData() {
   if (e.byModel) rows = rows.filter(r => (r.model_id || '') === (S.entModel || ''));
   if (S.ent === 'stages') rows.sort((a, b) => (a.display_order || 0) - (b.display_order || 0));
   let h = '<div class="head" style="margin-bottom:8px"><h2>' + esc(e.t) + ' <span class="mute" style="font-size:15px">(' + rows.length + ')</span></h2></div>';
+  if (S.ent === 'stages' && rows.length) {
+    // total of stage prices per piece for this model, compared with what the client pays per piece
+    const tot = rows.reduce((x, r) => x + (+r.price_per_piece || 0), 0), sup = rows.filter(r => r.is_support).reduce((x, r) => x + (+r.price_per_piece || 0), 0);
+    const priced = rows.filter(r => +r.price_per_piece > 0).length, mo = byId(S.ref.models, S.entModel);
+    h += '<div class="kpis" style="margin-top:0"><div class="kpi key"><b>' + esc(money(tot)) + '</b>مجموع سعر المراحل للقطعة' + (sup ? '<br><span style="font-size:13px">منها مساعدة ' + esc(money(sup)) + '</span>' : '') + '</div>' +
+      (can('money') && mo && +mo.price_per_piece ? '<div class="kpi"><b>' + esc(money(mo.price_per_piece)) + '</b>سعر التصنيع من العميل</div><div class="kpi' + (mo.price_per_piece - tot < 0 ? ' bad' : '') + '"><b>' + esc(money(mo.price_per_piece - tot)) + '</b>الفرق للقطعة</div>' : '') + '</div>' +
+      (priced < rows.length ? '<p class="hint" style="margin-top:-6px">' + (rows.length - priced) + ' مرحلة من ' + rows.length + ' لسه مالهاش سعر.</p>' : '');
+  }
   if (e.byModel) h += '<div class="fld" style="margin-top:0;margin-bottom:10px"><label for="dM">الموديل</label><select id="dM">' + S.ref.models.map(m => opt(m.id, m.name + (m.code ? ' (' + m.code + ')' : ''), m.id === S.entModel)).join('') +
     (S.ent === 'stages' ? opt('', 'مراحل مش مربوطة بموديل', S.entModel === '') : '') + '</select></div>';
   h += rows.length ? '<div class="tw"><table><tbody>' + rows.map(r => '<tr' + (r.id === S.edit ? ' class="sel"' : '') + '><td><b>' + esc(e.title(r)) + '</b>' + (e.sub(r) ? '<div class="mute" style="font-size:14px">' + esc(e.sub(r)) + '</div>' : '') + '</td>' +
@@ -537,6 +545,13 @@ function drawDataForm(rows, canW) {
     '<div class="acts"><button id="dSave">' + (r ? 'حفظ التعديل' : 'إضافة') + '</button>' + (r ? '<button class="ghost" id="dCancel">إلغاء</button>' : '') + '</div>' +
     (!r && e.byModel ? bulkHtml() : '');
   if (r) $('dCancel').onclick = () => { S.edit = null; drawData(); };
+  if (S.ent === 'stages' && $('x_model_id')) {
+    // on phones the list is below the form, so show the model's total right under the model field too
+    const sm = () => { const m = $('x_model_id').value, st = S.ref.stages.filter(x => (x.model_id || '') === m), t = st.reduce((x, y) => x + (+y.price_per_piece || 0), 0);
+      return st.length ? 'مجموع سعر مراحل الموديل ده: ' + fmt(t) + ' ج للقطعة (' + st.length + ' مرحلة)' : ''; };
+    $('x_model_id').closest('.fld').insertAdjacentHTML('beforeend', '<p class="hint" id="xSum" style="font-weight:600;color:var(--ink)"></p>');
+    $('xSum').textContent = sm(); $('x_model_id').addEventListener('change', () => { $('xSum').textContent = sm(); });
+  }
   if (S.ent === 'stages' && $('x_dept') && $('x_is_support')) $('x_dept').onchange = () => { $('x_is_support').value = $('x_dept').value === 'بنك' ? 'true' : 'false'; };
   if (!r && e.byModel) bindBulk(rows);
   $('dSave').onclick = async () => {
