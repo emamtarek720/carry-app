@@ -352,7 +352,7 @@ async function vOrders() {
   if (w) $('oNew').onclick = () => { S.newOrd = true; S.ord = null; drawOrders(); $('oDet').scrollIntoView({behavior: 'smooth', block: 'start'}); };
   v.querySelectorAll('[data-f]').forEach(b => b.onclick = () => { S.ordFilter = b.dataset.f; vOrders(); });
   const [lg, rc] = await Promise.all([
-    sb.from('production_logs').select('order_no,stage_id,stage_order_snapshot,pieces,rejected,hours,hourly_rate_snapshot').not('order_no', 'is', null),
+    sb.from('production_logs').select('order_no,stage_id,stage_order_snapshot,stage_price_snapshot,pieces,rejected,hours,hourly_rate_snapshot').not('order_no', 'is', null),
     sb.from('receipts').select('*').order('receipt_date', {ascending: false})
   ]);
   if (S.view !== 'orders') return;
@@ -366,6 +366,7 @@ function ordStats(o) {
     const st = byId(S.ref.stages, l.stage_id), od = st ? (+st.display_order || 0) : (+l.stage_order_snapshot || 0);
     t.rej += +l.rejected; t.hrs += +l.hours; t.cost += l.hours * l.hourly_rate_snapshot; if (st && st.is_support) t.sup = (t.sup || 0) + l.hours * l.hourly_rate_snapshot;
     if (od > 0 && od === last) t.fin += +l.pieces;
+    t.done = (t.done || 0) + (+l.pieces || 0) * (l.stage_price_snapshot != null ? +l.stage_price_snapshot : (st ? +st.price_per_piece || 0 : 0));
   });
   t.mats = S.ref.materials.filter(m => m.model_id === o.model_id).map(m => {
     const req = o.quantity * m.quantity_per_piece, rec = S.oRec.filter(r => r.order_id === o.id && r.material_id === m.id).reduce((x, r) => x + Number(r.quantity), 0);
@@ -418,11 +419,18 @@ function drawNewOrder() {
 function drawOrder(o) {
   const d = $('oDet'), t = ordStats(o), money = can('money'), q = Number(o.quantity);
   const pc = n => q ? ' (' + Math.round(n / q * 100) + '%)' : '';
+  // planned stage prices: sum of the model's stage prices per piece x order quantity, and how much of it is done
+  const mst = S.ref.stages.filter(x => x.model_id === o.model_id), sp = mst.reduce((x, y) => x + (+y.price_per_piece || 0), 0), plan = sp * q, done = t.done || 0;
+  const unpriced = mst.filter(x => !(+x.price_per_piece)).length;
   let h = '<div class="head" style="margin-bottom:6px"><h2 class="nw">' + esc(o.order_no) + '</h2>' + (t.late ? '<span class="chip red">متأخر عن ميعاد التسليم</span>' : '') + '</div>' +
     '<p class="mute" style="margin:0">' + esc(o.client_name_snapshot || '') + ' · ' + esc(o.model_name_snapshot || '') + ' · من <span dir="ltr" class="nw">' + esc(o.order_date) + '</span>' + (o.due_date ? ' · تسليم <span dir="ltr" class="nw">' + esc(o.due_date) + '</span>' : '') + '</p>' +
     (o.notes ? '<p style="margin:6px 0 0">' + esc(o.notes) + '</p>' : '') +
     '<div class="kpis"><div class="kpi"><b>' + esc(fmt(q)) + '</b>المطلوب</div><div class="kpi key"><b>' + esc(fmt(t.fin)) + '</b>منتهي' + esc(pc(t.fin)) + '</div>' +
-    '<div class="kpi' + (t.rej ? ' bad' : '') + '"><b>' + esc(fmt(t.rej)) + '</b>مرفوض</div>' + (money ? '<div class="kpi"><b>' + esc(fmt(t.cost, 0)) + '</b>تكلفة المراحل (جنيه)' + (t.sup ? '<br><span class="mute" style="font-size:13px">منها بنك ' + esc(fmt(t.sup, 0)) + '</span>' : '') + '</div>' : '') + '</div>';
+    '<div class="kpi' + (t.rej ? ' bad' : '') + '"><b>' + esc(fmt(t.rej)) + '</b>مرفوض</div>' + (money ? '<div class="kpi"><b>' + esc(fmt(t.cost, 0)) + '</b>التكلفة الفعلية (ساعات × أجر)' + (t.sup ? '<br><span class="mute" style="font-size:13px">منها بنك ' + esc(fmt(t.sup, 0)) + '</span>' : '') + '</div>' : '') + '</div>' +
+    '<div class="kpis" style="margin-top:-4px"><div class="kpi"><b>' + esc(fmt(sp)) + '</b>سعر المراحل للقطعة (' + mst.length + ' مرحلة)</div>' +
+    '<div class="kpi"><b>' + esc(fmt(plan, 0)) + '</b>سعر المراحل للأمر كله (جنيه)</div>' +
+    '<div class="kpi"><b>' + esc(fmt(done, 0)) + '</b>مراحل اتعملت بقيمة' + (plan ? ' (' + Math.round(done / plan * 100) + '%)' : '') + '</div></div>' +
+    (!mst.length ? '<p class="hint">الموديل ده لسه مالوش مراحل، فمفيش سعر مراحل يتحسب.</p>' : unpriced ? '<p class="hint">' + unpriced + ' مرحلة من ' + mst.length + ' لسه مالهاش سعر.</p>' : '');
   if (can('ordW')) h += '<div class="row2"><div class="fld"><label for="oSt">الحالة</label><select id="oSt">' + STATUSES.map(s => opt(s, s, s === o.status)).join('') + '</select></div>' +
     '<div class="fld"><label for="oDue">تاريخ التسليم</label><input type="date" id="oDue" value="' + esc(o.due_date || '') + '"></div></div>' +
     '<div class="acts"><button class="ghost" id="oUpd">حفظ الحالة والتاريخ</button>' + (can('ordD') ? '<button class="danger" id="oDel">حذف</button>' : '') + '</div>';
