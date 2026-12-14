@@ -753,7 +753,8 @@ function wBal(wid, skip) {
   return {due, paid, bal: due - paid};
 }
 function drawMoneyEntity(k) {
-  const F = MF[k], rows = S.M[k].filter(r => inR(r[F.date])).slice().reverse();
+  const F = MF[k], all = S.M[k].filter(r => inR(r[F.date])).slice().reverse();
+  const rows = k === 'expenses' && S.xf && S.xf !== 'all' ? all.filter(x => xk(x) === S.xf) : all;
   const r = S.edit ? S.M[k].find(x => x.id === S.edit) : null;
   const mw = can('monW');
   $('mBody').innerHTML = '<div class="split">' + (mw ? '<section class="box form" id="mForm"></section>' : '') + '<section class="box"><div id="mList"></div></section></div>';
@@ -763,15 +764,18 @@ function drawMoneyEntity(k) {
     foot = 'إجمالي المحصّل: ' + money(rows.reduce((x, a) => x + Number(a.amount), 0));
   } else if (k === 'expenses') {
     cols = [['التاريخ', x => x.expense_date, 0, 1], ['البند', x => x.category || ''], ['النوع', x => KIND[xk(x)] + (x.worker_name_snapshot ? ': ' + x.worker_name_snapshot : x.client_name_snapshot ? ': ' + x.client_name_snapshot : '')], ['البيان', x => x.description || ''], ['المبلغ', x => money(x.amount), 1]];
-    const t = {fac: 0, adv: 0, cli: 0}; rows.forEach(x => t[xk(x)] += Number(x.amount));
-    foot = 'مصروفات المصنع ' + money(t.fac) + ' · مدفوع لعمال ' + money(t.adv) + ' · على حساب عملاء ' + money(t.cli);
+    const t = {fac: 0, adv: 0, cli: 0}; all.forEach(x => t[xk(x)] += Number(x.amount)); S.xt = t;
+    foot = 'الإجمالي: ' + money(rows.reduce((x, a) => x + Number(a.amount), 0));
   } else {
     cols = [['التاريخ', x => x.delivery_date, 0, 1], ['العميل', x => x.client_name_snapshot], ['الموديل', x => x.model_name_snapshot], ['الكمية', x => fmt(x.quantity), 1], ['السعر', x => fmt(x.unit_price_snapshot), 1], ['القيمة', x => money(x.amount_snapshot), 1], ['أمر', x => x.order_no || '', 0, 1], ['إذن', x => x.delivery_note_no || '']];
     foot = 'الإجمالي: ' + fmt(rows.reduce((x, a) => x + Number(a.quantity), 0)) + ' قطعة · ' + money(rows.reduce((x, a) => x + Number(a.amount_snapshot), 0));
   }
+  const xs = S.xt || {fac: 0, adv: 0, cli: 0}, xb = (v, l, n) => '<button data-xf="' + v + '" aria-pressed="' + ((S.xf || 'all') === v) + '">' + l + (n !== undefined ? ' · ' + esc(money(n)) : '') + '</button>';
   $('mList').innerHTML = '<h2 style="margin-bottom:8px">' + esc(MSUB[k]) + ' <span class="mute" style="font-size:15px">(' + rows.length + ')</span></h2>' +
+    (k === 'expenses' ? '<div class="seg" role="group" aria-label="النوع">' + xb('all', 'الكل') + xb('fac', 'مصروفات المصنع', xs.fac) + xb('cli', 'على حساب عملاء', xs.cli) + xb('adv', 'مدفوع لعمال', xs.adv) + '</div>' : '') +
     table(rows, cols, {empty: 'مفيش حاجة متسجلة في الفترة دي.', sel: x => x.id === S.edit, foot: rows.length ? foot : '',
       acts: mw ? x => '<button class="ghost sm" data-ed="' + esc(x.id) + '">تعديل</button> <button class="danger sm" data-del="' + esc(x.id) + '">حذف</button>' : null});
+  $('mList').querySelectorAll('[data-xf]').forEach(b => b.onclick = () => { S.xf = b.dataset.xf; drawMoney(); });
   $('mList').querySelectorAll('[data-ed]').forEach(b => b.onclick = () => { S.edit = b.dataset.ed; drawMoney(); $('mForm').scrollIntoView({behavior: 'smooth', block: 'start'}); });
   $('mList').querySelectorAll('[data-del]').forEach(b => armDelete(b, async () => { if (await del(F.t, b.dataset.del)) { if (S.edit === b.dataset.del) S.edit = null; vMoney(); } }));
   if (mw) drawMoneyForm(k, r);
@@ -801,12 +805,25 @@ function drawMoneyForm(k, r) {
     $('m_quantity').oninput = prev; fillOrders(true); prev();
   }
   if (k === 'expenses') {
-    const info = () => { const w = $('m_worker_id').value, c = $('m_client_id').value, cat = $('m_category').value;
-      if (w) { const b = wBal(w, r && r.id), a = Number($('m_amount').value || 0); $('mInfo').textContent = 'هيتخصم من مستحق العامل. رصيده المتاح دلوقتي ' + money(b.bal) + (a > b.bal ? ' — المبلغ أكبر من رصيده.' : '.'); $('mInfo').style.color = a > b.bal ? 'var(--bad)' : ''; }
-      else if (cat === 'سلف عمالة') { $('mInfo').textContent = 'السلفة لازم تختار لها العامل.'; $('mInfo').style.color = 'var(--bad)'; }
-      else { $('mInfo').textContent = c ? 'هيتحسب على العميل ومش على المصنع.' : 'مصروف على المصنع، وبيقلل الربح.'; $('mInfo').style.color = ''; }
-      $('m_client_id').disabled = !!w; };
+    // the kind is chosen first; only the field that kind needs is shown
+    let kind = r ? xk(r) : (S.xf && S.xf !== 'all' ? S.xf : 'fac');
+    $('m_category').closest('.fld').insertAdjacentHTML('beforebegin', '<div class="fld"><label>نوع المصروف *</label><div class="seg" role="group" aria-label="نوع المصروف" style="margin:0">' +
+      '<button type="button" data-k="fac">مصروف مصنع</button><button type="button" data-k="cli">على حساب عميل</button><button type="button" data-k="adv">مدفوع لعامل</button></div></div>');
+    const wf = $('m_worker_id').closest('.fld'), cf = $('m_client_id').closest('.fld');
+    wf.querySelector('label').textContent = 'العامل *'; cf.querySelector('label').textContent = 'العميل *';
+    const info = () => {
+      if ($('m_category').value === 'سلف عمالة' && kind !== 'adv') { kind = 'adv'; }
+      f.querySelectorAll('[data-k]').forEach(b => b.setAttribute('aria-pressed', b.dataset.k === kind));
+      wf.classList.toggle('hide', kind !== 'adv'); cf.classList.toggle('hide', kind !== 'cli');
+      const w = $('m_worker_id').value;
+      if (kind === 'adv') { if (w) { const b = wBal(w, r && r.id), a = Number($('m_amount').value || 0); $('mInfo').textContent = 'هيتخصم من مستحق العامل. رصيده المتاح دلوقتي ' + money(b.bal) + (a > b.bal ? ' — المبلغ أكبر من رصيده.' : '.'); $('mInfo').style.color = a > b.bal ? 'var(--bad)' : ''; }
+        else { $('mInfo').textContent = 'اختار العامل اللي استلم المبلغ.'; $('mInfo').style.color = ''; } }
+      else if (kind === 'cli') { $('mInfo').textContent = 'هيتحسب على العميل في كشف حسابه، ومش بيتحسب على المصنع.'; $('mInfo').style.color = ''; }
+      else { $('mInfo').textContent = 'مصروف على المصنع، وبيقلل الربح.'; $('mInfo').style.color = ''; }
+    };
+    f.querySelectorAll('[data-k]').forEach(b => b.onclick = () => { kind = b.dataset.k; if (kind !== 'adv' && $('m_category').value === 'سلف عمالة') $('m_category').value = ''; info(); });
     ['m_worker_id', 'm_client_id', 'm_category'].forEach(id => $(id).onchange = info); $('m_amount').oninput = info; info();
+    S.xkind = () => kind;
   }
   $('mSave').onclick = async () => {
     const p = {};
@@ -816,7 +833,12 @@ function drawMoneyForm(k, r) {
       p[key] = t === 'number' ? Number(raw) : (raw === '' ? null : raw);
       if (t === 'number' && !(p[key] > 0)) return toast(l + ': لازم رقم أكبر من صفر.', true);
     }
-    if (k === 'expenses' && p.worker_id) p.client_id = null;
+    if (k === 'expenses') {
+      const kd = S.xkind ? S.xkind() : 'fac';
+      if (kd === 'adv') { if (!p.worker_id) return toast('اختار العامل.', true); p.client_id = null; }
+      else if (kd === 'cli') { if (!p.client_id) return toast('اختار العميل.', true); p.worker_id = null; if (p.category === 'سلف عمالة') return toast('السلفة نوعها مدفوع لعامل.', true); }
+      else { p.worker_id = null; p.client_id = null; if (p.category === 'سلف عمالة') return toast('السلفة نوعها مدفوع لعامل.', true); }
+    }
     $('mSave').disabled = true;
     const q = r ? sb.from(F.t).update(p).eq('id', r.id).select('id') : sb.from(F.t).insert(p).select('id');
     const {data, error} = await q; $('mSave').disabled = false;
