@@ -350,13 +350,15 @@ async function vOrders() {
     '<div class="split"><section class="box" id="oSide"><div id="oList" class="olist"><p class="mute">بيحمّل…</p></div></section><section class="box" id="oDet"></section></div>';
   if (w) $('oNew').onclick = () => { S.newOrd = true; S.ord = null; drawOrders(); $('oDet').scrollIntoView({behavior: 'smooth', block: 'start'}); };
   v.querySelectorAll('[data-f]').forEach(b => b.onclick = () => { S.ordFilter = b.dataset.f; vOrders(); });
-  const [lg, rc] = await Promise.all([
+  const [lg, rc, dv] = await Promise.all([
     sb.from('production_logs').select('order_no,stage_id,stage_order_snapshot,stage_price_snapshot,pieces,rejected,hours,hourly_rate_snapshot').not('order_no', 'is', null),
-    sb.from('receipts').select('*').order('receipt_date', {ascending: false})
+    sb.from('receipts').select('*').order('receipt_date', {ascending: false}),
+    sb.rpc('order_delivered')
   ]);
   if (S.view !== 'orders') return;
   if (lg.error || rc.error) { $('oList').textContent = errMsg(lg.error || rc.error); return; }
   S.oLogs = lg.data; S.oRec = rc.data;
+  S.oDel = {}; (dv.data || []).forEach(d => { S.oDel[d.order_no] = Number(d.qty); });
   drawOrders();
 }
 function ordStats(o) {
@@ -367,6 +369,8 @@ function ordStats(o) {
     if (od > 0 && od === last) t.fin += +l.pieces;
     t.done = (t.done || 0) + (+l.pieces || 0) * (l.stage_price_snapshot != null ? +l.stage_price_snapshot : (st ? +st.price_per_piece || 0 : 0));
   });
+  // finished = the larger of: pieces logged on the last production stage, and pieces delivered on this order (what was delivered was made)
+  t.logFin = t.fin; t.del = (S.oDel || {})[no] || 0; t.fin = Math.max(t.logFin, t.del);
   t.mats = S.ref.materials.filter(m => m.model_id === o.model_id).map(m => {
     const req = o.quantity * m.quantity_per_piece, rec = S.oRec.filter(r => r.order_id === o.id && r.material_id === m.id).reduce((x, r) => x + Number(r.quantity), 0);
     return {m, req, rec, short: Math.round((req - rec) * 100) / 100};
@@ -425,7 +429,7 @@ function drawOrder(o) {
   let h = '<div class="head" style="margin-bottom:6px"><h2 class="nw">' + esc(o.order_no) + '</h2>' + (t.late ? '<span class="chip red">متأخر عن ميعاد التسليم</span>' : '') + '</div>' +
     '<p class="mute" style="margin:0">' + esc(o.client_name_snapshot || '') + ' · ' + esc(o.model_name_snapshot || '') + ' · من <span dir="ltr" class="nw">' + esc(o.order_date) + '</span>' + (o.due_date ? ' · تسليم <span dir="ltr" class="nw">' + esc(o.due_date) + '</span>' : '') + '</p>' +
     (o.notes ? '<p style="margin:6px 0 0">' + esc(o.notes) + '</p>' : '') +
-    '<div class="kpis"><div class="kpi"><b>' + esc(fmt(q)) + '</b>المطلوب</div><div class="kpi key"><b>' + esc(fmt(t.fin)) + '</b>منتهي' + esc(pc(t.fin)) + '</div>' +
+    '<div class="kpis"><div class="kpi"><b>' + esc(fmt(q)) + '</b>المطلوب</div><div class="kpi key"><b>' + esc(fmt(t.fin)) + '</b>منتهي' + esc(pc(t.fin)) + '<br><span style="font-size:13px">من الإنتاج ' + esc(fmt(t.logFin)) + ' · مسلّم ' + esc(fmt(t.del)) + '</span>' + '</div>' +
     '<div class="kpi' + (t.rej ? ' bad' : '') + '"><b>' + esc(fmt(t.rej)) + '</b>مرفوض</div>' + (money ? '<div class="kpi"><b>' + esc(fmt(t.cost, 0)) + '</b>التكلفة الفعلية (ساعات × أجر)' + (t.sup ? '<br><span class="mute" style="font-size:13px">منها بنك ' + esc(fmt(t.sup, 0)) + '</span>' : '') + '</div>' : '') + '</div>' +
     '<div class="kpis" style="margin-top:-4px"><div class="kpi"><b>' + esc(fmt(sp)) + '</b>سعر المراحل للقطعة (' + mst.length + ' مرحلة)</div>' +
     '<div class="kpi"><b>' + esc(fmt(plan, 0)) + '</b>سعر المراحل للأمر كله (جنيه)</div>' +
