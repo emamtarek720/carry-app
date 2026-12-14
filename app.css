@@ -121,3 +121,6 @@ tfoot td{font-weight:700;border-bottom:0}
 .kpi.tile.key{color:#101418}
 .kpi.tile:hover{border-color:var(--ink);transform:translateY(-2px)}
 .kpi.tile b{font-size:clamp(26px,5vw,36px)}
+
+/* big numbers stay whole inside their box: one line, shrunk to fit by fitNums() */
+.kpi b{white-space:nowrap;overflow:hidden;font-variant-numeric:tabular-nums}

@@ -1042,6 +1042,19 @@ async function drawReports() {
   $('rpBody').innerHTML = h;
 }
 
+
+// shrink any figure that does not fit its box (long amounts like 1,061,608 ج) so it shows whole on one line
+function fitNums(root) {
+  (root || document).querySelectorAll('.kpi b').forEach(b => {
+    b.style.fontSize = '';
+    let size = parseFloat(getComputedStyle(b).fontSize), guard = 0;
+    while (b.scrollWidth > b.clientWidth + 1 && size > 13 && guard++ < 30) { size -= 1; b.style.fontSize = size + 'px'; }
+  });
+}
+let fitT;
+new MutationObserver(() => { clearTimeout(fitT); fitT = setTimeout(() => fitNums(), 30); }).observe(document.body, {childList: true, subtree: true});
+window.addEventListener('resize', () => { clearTimeout(fitT); fitT = setTimeout(() => fitNums(), 100); });
+
 // ---------- routing + auth ----------
 const VIEWS = {home: vHome, attendance: vAttendance, production: vProduction, orders: vOrders, money: vMoney, data: vData};
 function route() {
