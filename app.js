@@ -705,8 +705,11 @@ function bindBulk(rows) {
 const ECATS = ['إيجار', 'كهرباء ومياه', 'خامات مساعدة', 'صيانة', 'مواصلات ونقل', 'مرتبات إدارة', 'مستلزمات', 'مرتب مدير مصنع', 'مرتب مدير تشغيل', 'مرتب محاسب', 'مرتب مخزن', 'مرتب عمالة بنك', 'مرتب عمالة مكنة', 'مرتب القص', 'سلف عمالة', 'أخرى'];
 LISTS.ECATS = ECATS; LISTS.METHODS = ['نقدي', 'تحويل بنكي', 'شيك', 'أخرى'];
 const MSUB = {reports: 'التقارير', treasury: 'الخزنة', payments: 'الوارد', expenses: 'الصادر', deliveries: 'التسليمات', clients: 'حسابات العملاء', workers: 'أرصدة العمال'};
-const KIND = {fac: 'مصروف مصنع', adv: 'مدفوع لعامل', cli: 'على حساب عميل'};
-const xk = r => (r.category === 'سلف عمالة' || r.worker_id) ? 'adv' : (r.client_id ? 'cli' : 'fac');
+// adj = cash count correction, own = owner withdrawals: both move cash only, never factory cost, profit or a client's account
+const ADJ = 'تسوية خزنة', OWN = 'مسحوبات صاحب المصنع';
+LISTS.ECATS.push(OWN, ADJ);
+const KIND = {fac: 'مصروف مصنع', adv: 'مدفوع لعامل', cli: 'على حساب عميل', own: 'مسحوبات صاحب المصنع', adj: 'تسوية خزنة'};
+const xk = r => r.category === ADJ ? 'adj' : r.category === OWN ? 'own' : (r.category === 'سلف عمالة' || r.worker_id) ? 'adv' : (r.client_id ? 'cli' : 'fac');
 const monthRange = () => { const d = new Date(); return {f: ymd(new Date(d.getFullYear(), d.getMonth(), 1)), t: ymd(new Date(d.getFullYear(), d.getMonth() + 1, 0))}; };
 const inR = d => (!S.rg.f || d >= S.rg.f) && (!S.rg.t || d <= S.rg.t);
 const money = v => fmt(v) + ' ج';
@@ -768,7 +771,7 @@ function drawMoneyEntity(k) {
     foot = 'إجمالي المحصّل: ' + money(rows.reduce((x, a) => x + Number(a.amount), 0));
   } else if (k === 'expenses') {
     cols = [['التاريخ', x => x.expense_date, 0, 1], ['البند', x => x.category || ''], ['النوع', x => KIND[xk(x)] + (x.worker_name_snapshot ? ': ' + x.worker_name_snapshot : x.client_name_snapshot ? ': ' + x.client_name_snapshot : '')], ['البيان', x => x.description || ''], ['المبلغ', x => money(x.amount), 1]];
-    const t = {fac: 0, adv: 0, cli: 0}; all.forEach(x => t[xk(x)] += Number(x.amount)); S.xt = t;
+    const t = {fac: 0, adv: 0, cli: 0, own: 0, adj: 0}; all.forEach(x => t[xk(x)] += Number(x.amount)); S.xt = t;
     foot = 'الإجمالي: ' + money(rows.reduce((x, a) => x + Number(a.amount), 0));
   } else {
     cols = [['التاريخ', x => x.delivery_date, 0, 1], ['العميل', x => x.client_name_snapshot], ['الموديل', x => x.model_name_snapshot], ['الكمية', x => fmt(x.quantity), 1], ['السعر', x => fmt(x.unit_price_snapshot), 1], ['القيمة', x => money(x.amount_snapshot), 1], ['أمر', x => x.order_no || '', 0, 1], ['إذن', x => x.delivery_note_no || '']];
@@ -776,7 +779,7 @@ function drawMoneyEntity(k) {
   }
   const xs = S.xt || {fac: 0, adv: 0, cli: 0}, xb = (v, l, n) => '<button data-xf="' + v + '" aria-pressed="' + ((S.xf || 'all') === v) + '">' + l + (n !== undefined ? ' · ' + esc(money(n)) : '') + '</button>';
   $('mList').innerHTML = '<h2 style="margin-bottom:8px">' + esc(MSUB[k]) + ' <span class="mute" style="font-size:15px">(' + rows.length + ')</span></h2>' +
-    (k === 'expenses' ? '<div class="seg" role="group" aria-label="النوع">' + xb('all', 'الكل') + xb('fac', 'مصروفات المصنع', xs.fac) + xb('cli', 'على حساب عملاء', xs.cli) + xb('adv', 'مدفوع لعمال', xs.adv) + '</div>' : '') +
+    (k === 'expenses' ? '<div class="seg" role="group" aria-label="النوع">' + xb('all', 'الكل') + xb('fac', 'مصروفات المصنع', xs.fac) + xb('cli', 'على حساب عملاء', xs.cli) + xb('adv', 'مدفوع لعمال', xs.adv) + (xs.own ? xb('own', 'مسحوبات', xs.own) : '') + (xs.adj ? xb('adj', 'تسوية خزنة', xs.adj) : '') + '</div>' : '') +
     table(rows, cols, {empty: 'مفيش حاجة متسجلة في الفترة دي.', sel: x => x.id === S.edit, foot: rows.length ? foot : '',
       acts: mw ? x => '<button class="ghost sm" data-ed="' + esc(x.id) + '">تعديل</button> <button class="danger sm" data-del="' + esc(x.id) + '">حذف</button>' : null});
   $('mList').querySelectorAll('[data-xf]').forEach(b => b.onclick = () => { S.xf = b.dataset.xf; drawMoney(); });
@@ -812,20 +815,26 @@ function drawMoneyForm(k, r) {
     // the kind is chosen first; only the field that kind needs is shown
     let kind = r ? xk(r) : (S.xf && S.xf !== 'all' ? S.xf : 'fac');
     $('m_category').closest('.fld').insertAdjacentHTML('beforebegin', '<div class="fld"><label>نوع المصروف *</label><div class="seg" role="group" aria-label="نوع المصروف" style="margin:0">' +
-      '<button type="button" data-k="fac">مصروف مصنع</button><button type="button" data-k="cli">على حساب عميل</button><button type="button" data-k="adv">مدفوع لعامل</button></div></div>');
+      '<button type="button" data-k="fac">مصروف مصنع</button><button type="button" data-k="cli">على حساب عميل</button><button type="button" data-k="adv">مدفوع لعامل</button><button type="button" data-k="own">مسحوبات صاحب المصنع</button><button type="button" data-k="adj">تسوية خزنة</button></div></div>');
+    const cf0 = $('m_category').closest('.fld');
     const wf = $('m_worker_id').closest('.fld'), cf = $('m_client_id').closest('.fld');
     wf.querySelector('label').textContent = 'العامل *'; cf.querySelector('label').textContent = 'العميل *';
     const info = () => {
       if ($('m_category').value === 'سلف عمالة' && kind !== 'adv') { kind = 'adv'; }
+      if ($('m_category').value === ADJ) kind = 'adj'; else if ($('m_category').value === OWN) kind = 'own';
+      if (kind === 'adj' || kind === 'own') $('m_category').value = kind === 'adj' ? ADJ : OWN;
+      cf0.classList.toggle('hide', kind === 'adj' || kind === 'own');
       f.querySelectorAll('[data-k]').forEach(b => b.setAttribute('aria-pressed', b.dataset.k === kind));
       wf.classList.toggle('hide', kind !== 'adv'); cf.classList.toggle('hide', kind !== 'cli');
       const w = $('m_worker_id').value;
       if (kind === 'adv') { if (w) { const b = wBal(w, r && r.id), a = Number($('m_amount').value || 0); $('mInfo').textContent = 'هيتخصم من مستحق العامل. رصيده المتاح دلوقتي ' + money(b.bal) + (a > b.bal ? ' — المبلغ أكبر من رصيده.' : '.'); $('mInfo').style.color = a > b.bal ? 'var(--bad)' : ''; }
         else { $('mInfo').textContent = 'اختار العامل اللي استلم المبلغ.'; $('mInfo').style.color = ''; } }
       else if (kind === 'cli') { $('mInfo').textContent = 'هيتحسب على العميل في كشف حسابه، ومش بيتحسب على المصنع.'; $('mInfo').style.color = ''; }
+      else if (kind === 'own') { $('mInfo').textContent = 'فلوس خدتها لنفسك من الخزنة: بتقلل الخزنة بس، ومش بتتحسب مصروف على المصنع ولا بتقلل الربح.'; $('mInfo').style.color = ''; }
+      else if (kind === 'adj') { $('mInfo').textContent = 'لتظبيط رصيد الخزنة على الجرد الحقيقي (فلوس اتصرفت قبل السيستم أو فرق جرد). بتقلل الخزنة بس، ومش مصروف ولا بتأثر على الربح أو العملاء. اكتب السبب في البيان.'; $('mInfo').style.color = ''; }
       else { $('mInfo').textContent = 'مصروف على المصنع، وبيقلل الربح.'; $('mInfo').style.color = ''; }
     };
-    f.querySelectorAll('[data-k]').forEach(b => b.onclick = () => { kind = b.dataset.k; if (kind !== 'adv' && $('m_category').value === 'سلف عمالة') $('m_category').value = ''; info(); });
+    f.querySelectorAll('[data-k]').forEach(b => b.onclick = () => { kind = b.dataset.k; const c = $('m_category').value; if ((kind !== 'adv' && c === 'سلف عمالة') || ((c === ADJ || c === OWN) && kind !== 'adj' && kind !== 'own')) $('m_category').value = ''; info(); });
     ['m_worker_id', 'm_client_id', 'm_category'].forEach(id => $(id).onchange = info); $('m_amount').oninput = info; info();
     S.xkind = () => kind;
   }
@@ -841,7 +850,8 @@ function drawMoneyForm(k, r) {
       const kd = S.xkind ? S.xkind() : 'fac';
       if (kd === 'adv') { if (!p.worker_id) return toast('اختار العامل.', true); p.client_id = null; }
       else if (kd === 'cli') { if (!p.client_id) return toast('اختار العميل.', true); p.worker_id = null; if (p.category === 'سلف عمالة') return toast('السلفة نوعها مدفوع لعامل.', true); }
-      else { p.worker_id = null; p.client_id = null; if (p.category === 'سلف عمالة') return toast('السلفة نوعها مدفوع لعامل.', true); }
+      else if (kd === 'adj' || kd === 'own') { p.worker_id = null; p.client_id = null; p.category = kd === 'adj' ? ADJ : OWN; }
+      else { p.worker_id = null; p.client_id = null; if (p.category === 'سلف عمالة') return toast('السلفة نوعها مدفوع لعامل.', true); if (p.category === ADJ || p.category === OWN) return toast('اختار النوع من الزراير اللي فوق.', true); }
     }
     $('mSave').disabled = true;
     const q = r ? sb.from(F.t).update(p).eq('id', r.id).select('id') : sb.from(F.t).insert(p).select('id');
@@ -854,15 +864,15 @@ function drawMoneyForm(k, r) {
 function drawTreasury() {
   const M = [];
   S.M.payments.forEach(r => M.push({d: r.payment_date, i: 1, a: +r.amount, k: 'in', l: 'تحصيل من ' + r.client_name_snapshot, s: [r.method, r.reference_no, r.notes].filter(Boolean).join(' · ')}));
-  S.M.expenses.forEach(r => { const x = xk(r); M.push({d: r.expense_date, i: 2, a: +r.amount, k: x, l: x === 'adv' ? 'دفعة لعامل: ' + (r.worker_name_snapshot || '') + ' (' + (r.category || '') + ')' : (r.category || 'أخرى') + (x === 'cli' ? ' (على حساب ' + (r.client_name_snapshot || '') + ')' : ''), s: r.description || ''}); });
+  S.M.expenses.forEach(r => { const x = xk(r); M.push({d: r.expense_date, i: 2, a: +r.amount, k: x, l: x === 'adv' ? 'دفعة لعامل: ' + (r.worker_name_snapshot || '') + ' (' + (r.category || '') + ')' : x === 'adj' || x === 'own' ? r.category : (r.category || 'أخرى') + (x === 'cli' ? ' (على حساب ' + (r.client_name_snapshot || '') + ')' : ''), s: r.description || ''}); });
   M.sort((x, y) => x.d.localeCompare(y.d) || x.i - y.i);
-  const R = [], T = {in: 0, fac: 0, adv: 0, cli: 0}; let open = 0;
+  const R = [], T = {in: 0, fac: 0, adv: 0, cli: 0, own: 0, adj: 0}; let open = 0;
   M.forEach(m => { const sg = m.k === 'in' ? 1 : -1; if (S.rg.f && m.d < S.rg.f) { open += sg * m.a; return; } if (S.rg.t && m.d > S.rg.t) return; T[m.k] += m.a; R.push(m); });
-  const out = T.fac + T.adv + T.cli; let run = open;
+  const out = T.fac + T.adv + T.cli + T.own + T.adj; let run = open;
   R.forEach(m => { run += m.k === 'in' ? m.a : -m.a; m.run = run; });
   $('mBody').innerHTML = '<div class="kpis"><div class="kpi"><b>' + esc(money(T.in)) + '</b>الوارد (محصّل)</div><div class="kpi"><b>' + esc(money(out)) + '</b>إجمالي الصادر</div>' +
     '<div class="kpi key"><b>' + esc(money(run)) + '</b>رصيد الخزنة آخر الفترة</div><div class="kpi' + (T.in - out < 0 ? ' bad' : '') + '"><b>' + esc(money(T.in - out)) + '</b>صافي الفترة</div>' +
-    '<div class="kpi"><b>' + esc(money(T.fac)) + '</b>مصروفات المصنع</div><div class="kpi"><b>' + esc(money(T.adv)) + '</b>مدفوع لعمال</div><div class="kpi"><b>' + esc(money(T.cli)) + '</b>على حساب عملاء</div></div>' +
+    '<div class="kpi"><b>' + esc(money(T.fac)) + '</b>مصروفات المصنع</div><div class="kpi"><b>' + esc(money(T.adv)) + '</b>مدفوع لعمال</div><div class="kpi"><b>' + esc(money(T.cli)) + '</b>على حساب عملاء</div>' + (T.own ? '<div class="kpi"><b>' + esc(money(T.own)) + '</b>مسحوبات صاحب المصنع</div>' : '') + (T.adj ? '<div class="kpi"><b>' + esc(money(T.adj)) + '</b>تسوية خزنة</div>' : '') + '</div>' +
     '<section class="box"><h2 style="margin-bottom:6px">الحركة بالتاريخ</h2><p class="mute" style="margin:0 0 6px">رصيد قبل الفترة: <b class="num">' + esc(money(open)) + '</b> (من المسجّل في السيستم بس)</p>' +
     table(R.slice().reverse(), [['التاريخ', m => m.d, 0, 1], ['البيان', m => m.l + (m.s ? ' · ' + m.s : '')], ['وارد', m => m.k === 'in' ? fmt(m.a) : '', 1], ['صادر', m => m.k !== 'in' ? fmt(m.a) : '', 1], ['الرصيد', m => fmt(m.run), 1]],
       {empty: 'مفيش حركة في الفترة دي.'}) + '<p class="hint">كشف نقدي: كل مبلغ دخل أو خرج بتاريخه، وده شامل المدفوع للعمال. الأجور في الأرباح بتتحسب مرة واحدة من الحضور.</p></section>';
@@ -995,7 +1005,7 @@ async function drawReports() {
     if (o > 0 && m && o === lastStage(m)) { p.fin += +r.pieces; TF += +r.pieces; dd(r.work_date).fin += +r.pieces; }
   });
   S.M.attendance.filter(r => inP(r.work_date)).forEach(r => { const c = r.hours * r.hourly_rate_snapshot; TL += c; dd(r.work_date).lab += c; });
-  S.M.expenses.filter(r => inP(r.expense_date)).forEach(r => { const x = xk(r); if (x === 'adv') { TA += +r.amount; return; } if (x === 'cli') { TC += +r.amount; return; }
+  S.M.expenses.filter(r => inP(r.expense_date)).forEach(r => { const x = xk(r); if (x === 'adj' || x === 'own') return; if (x === 'adv') { TA += +r.amount; return; } if (x === 'cli') { TC += +r.amount; return; }
     const k = r.category || 'أخرى'; TE += +r.amount; C[k] = (C[k] || 0) + +r.amount; dd(r.expense_date).exp += +r.amount; });
   Object.values(P).forEach(p => { p.rev = p.fin * p.pr; TR += p.rev; });
   // indirect pool = attendance wages not logged on a model's stages (bank, setup, idle, unlogged time), spread by direct machine hours
