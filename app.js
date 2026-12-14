@@ -25,7 +25,7 @@ const CAN = {
   money: ['owner', 'manager', 'accountant', 'viewer'], monW: ['owner', 'manager', 'accountant'],
   users: ['owner', 'manager']
 };
-const STATUSES = ['جديد', 'قيد التنفيذ', 'منتهي', 'ملغي'];
+const STATUSES = ['استلام أوردر', 'قص', 'تشغيل على المكن', 'تشطيب', 'منتهي', 'ملغي'];
 const S = {user: null, role: null, view: 'home', day: today(), edit: null, ord: null, ordFilter: 'open', newOrd: false,
   ref: {workers: [], models: [], stages: [], clients: [], orders: [], materials: []}};
 const can = k => CAN[k].includes(S.role);
@@ -375,7 +375,7 @@ function ordStats(o) {
   t.late = !!(o.due_date && o.due_date < today() && o.status !== 'منتهي' && o.status !== 'ملغي');
   return t;
 }
-const stChip = s => s === 'منتهي' ? 'green' : s === 'ملغي' ? 'gray' : s === 'قيد التنفيذ' ? '' : 'gray';
+const stChip = s => s === 'منتهي' ? 'green' : s === 'ملغي' || s === 'استلام أوردر' ? 'gray' : '';
 function drawOrders() {
   const list = (S.ordFilter === 'open' ? openOrders() : S.ref.orders);
   $('oList').innerHTML = list.length ? list.map(o => {
