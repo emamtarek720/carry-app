@@ -703,7 +703,9 @@ function bindBulk(rows) {
 
 // ---------- view: money (treasury, payments in, expenses out, deliveries, client accounts, worker balances) ----------
 const ECATS = ['إيجار', 'كهرباء ومياه', 'خامات مساعدة', 'صيانة', 'مواصلات ونقل', 'مرتبات إدارة', 'مستلزمات', 'مرتب مدير مصنع', 'مرتب مدير تشغيل', 'مرتب محاسب', 'مرتب مخزن', 'مرتب عمالة بنك', 'مرتب عمالة مكنة', 'مرتب القص', 'سلف عمالة', 'أخرى'];
-LISTS.ECATS = ECATS; LISTS.METHODS = ['نقدي', 'تحويل بنكي', 'شيك', 'أخرى'];
+LISTS.ECATS = ECATS; LISTS.METHODS = ['نقدي', 'تحويل بنكي', 'شيك', 'أخرى', 'رصيد افتتاحي'];
+// an opening balance is the client's old credit from before the system: it counts in his account, never as cash in the treasury
+const OPENING = 'رصيد افتتاحي', isCash = r => r.method !== OPENING;
 const MSUB = {reports: 'التقارير', treasury: 'الخزنة', payments: 'الوارد', expenses: 'الصادر', deliveries: 'التسليمات', clients: 'حسابات العملاء', workers: 'أرصدة العمال'};
 // adj = cash count correction, own = owner withdrawals: both move cash only, never factory cost, profit or a client's account
 const ADJ = 'تسوية خزنة', OWN = 'مسحوبات صاحب المصنع';
@@ -714,7 +716,7 @@ const monthRange = () => { const d = new Date(); return {f: ymd(new Date(d.getFu
 const inR = d => (!S.rg.f || d >= S.rg.f) && (!S.rg.t || d <= S.rg.t);
 const money = v => fmt(v) + ' ج';
 const MF = {
-  payments: {t: 'payments', date: 'payment_date', one: 'دفعة من عميل', hint: 'كل مبلغ استلمته من عميل. المتبقي على العميل = قيمة التسليمات + المصروفات المحمّلة عليه - المحصّل.',
+  payments: {t: 'payments', date: 'payment_date', one: 'دفعة من عميل', hint: 'كل مبلغ استلمته من عميل. «رصيد افتتاحي» لرصيد قديم من قبل السيستم: بيتحسب للعميل ومش بيدخل الخزنة. المتبقي على العميل = قيمة التسليمات + المصروفات المحمّلة عليه - المحصّل.',
     f: [['payment_date', 'التاريخ', 'date', 1], ['client_id', 'العميل', 'ref:clients', 1], ['amount', 'المبلغ المحصّل (جنيه)', 'number', 1], ['method', 'طريقة الدفع', 'select:METHODS'], ['reference_no', 'رقم المرجع / الشيك', 'text'], ['notes', 'ملاحظات', 'text']]},
   expenses: {t: 'expenses', date: 'expense_date', one: 'مصروف', hint: 'أجور العمال بتتحسب من الحضور فمتسجلهاش هنا. أي مبلغ بتدفعه لعامل (سلفة أو مرتب): اختار اسمه، وبيتخصم من مستحقه ومش بيتحسب على المصنع. المصروف اللي على حساب عميل: اختار العميل، وبيتحسب عليه.',
     f: [['expense_date', 'التاريخ', 'date', 1], ['category', 'البند', 'select:ECATS', 1], ['amount', 'المبلغ (جنيه)', 'number', 1], ['worker_id', 'العامل (لو المبلغ اتدفع له)', 'ref:workers'], ['client_id', 'على حساب عميل', 'ref:clients'], ['description', 'البيان', 'text']]},
@@ -863,7 +865,7 @@ function drawMoneyForm(k, r) {
 }
 function drawTreasury() {
   const M = [];
-  S.M.payments.forEach(r => M.push({d: r.payment_date, i: 1, a: +r.amount, k: 'in', l: 'تحصيل من ' + r.client_name_snapshot, s: [r.method, r.reference_no, r.notes].filter(Boolean).join(' · ')}));
+  S.M.payments.filter(isCash).forEach(r => M.push({d: r.payment_date, i: 1, a: +r.amount, k: 'in', l: 'تحصيل من ' + r.client_name_snapshot, s: [r.method, r.reference_no, r.notes].filter(Boolean).join(' · ')}));
   S.M.expenses.forEach(r => { const x = xk(r); M.push({d: r.expense_date, i: 2, a: +r.amount, k: x, l: x === 'adv' ? 'دفعة لعامل: ' + (r.worker_name_snapshot || '') + ' (' + (r.category || '') + ')' : x === 'adj' || x === 'own' ? r.category : (r.category || 'أخرى') + (x === 'cli' ? ' (على حساب ' + (r.client_name_snapshot || '') + ')' : ''), s: r.description || ''}); });
   M.sort((x, y) => x.d.localeCompare(y.d) || x.i - y.i);
   const R = [], T = {in: 0, fac: 0, adv: 0, cli: 0, own: 0, adj: 0}; let open = 0;
@@ -900,7 +902,7 @@ function drawClients() {
     const id = S.stmt, a = L.find(x => x.id === id), E = [];
     S.M.deliveries.filter(r => r.client_id === id).forEach(r => E.push({d: r.delivery_date, i: 1, dr: +r.amount_snapshot, cr: 0, l: 'تسليم ' + fmt(r.quantity) + ' ' + r.model_name_snapshot + ' × ' + fmt(r.unit_price_snapshot) + (r.order_no ? ' · ' + r.order_no : '') + (r.delivery_note_no ? ' · إذن ' + r.delivery_note_no : '')}));
     S.M.expenses.filter(r => xk(r) === 'cli' && r.client_id === id).forEach(r => E.push({d: r.expense_date, i: 2, dr: +r.amount, cr: 0, l: 'مصروف عليه: ' + (r.category || '') + (r.description ? ' · ' + r.description : '')}));
-    S.M.payments.filter(r => r.client_id === id).forEach(r => E.push({d: r.payment_date, i: 3, dr: 0, cr: +r.amount, l: 'دفعة ' + [r.method, r.reference_no].filter(Boolean).join(' · ')}));
+    S.M.payments.filter(r => r.client_id === id).forEach(r => E.push({d: r.payment_date, i: 3, dr: 0, cr: +r.amount, l: (r.method === OPENING ? '' : 'دفعة ') + [r.method, r.reference_no].filter(Boolean).join(' · ')}));
     E.sort((x, y) => x.d.localeCompare(y.d) || x.i - y.i); let run = 0; E.forEach(e => { run += e.dr - e.cr; e.run = run; });
     $('stmt').innerHTML = '<section class="box" style="margin-top:18px"><h2 style="margin-bottom:6px">كشف حساب: ' + esc(a ? a.n : '') + '</h2>' +
       table(E, [['التاريخ', e => e.d, 0, 1], ['البيان', e => e.l], ['عليه', e => e.dr ? fmt(e.dr) : '', 1], ['دفع', e => e.cr ? fmt(e.cr) : '', 1], ['الرصيد', e => bl(e.run), 1]],
@@ -1012,7 +1014,7 @@ async function drawReports() {
   const MP = Object.values(P).filter(p => p.id), logged = MP.reduce((x, p) => x + p.dir + p.sup, 0), pool = Math.max(0, TL - logged);
   const H = MP.reduce((x, p) => x + p.dirH, 0), F = MP.reduce((x, p) => x + p.fin, 0);
   MP.forEach(p => { p.alloc = pool * (H > 0 ? p.dirH / H : F > 0 ? p.fin / F : 0); p.full = p.dir + p.sup + p.alloc; p.unit = p.fin > 0 ? p.full / p.fin : null; p.profit = p.rev - p.full; });
-  const dl = S.M.deliveries.filter(r => inP(r.delivery_date)), pm = S.M.payments.filter(r => inP(r.payment_date)), DM = {}, DC = {};
+  const dl = S.M.deliveries.filter(r => inP(r.delivery_date)), pm = S.M.payments.filter(r => inP(r.payment_date) && isCash(r)), DM = {}, DC = {};
   let DQ = 0, DA = 0, PA = 0;
   dl.forEach(r => { DQ += +r.quantity; DA += +r.amount_snapshot; dd(r.delivery_date).dl += +r.quantity;
     const m = DM[r.model_id] || (DM[r.model_id] = {n: r.model_name_snapshot, q: 0, v: 0}); m.q += +r.quantity; m.v += +r.amount_snapshot;
