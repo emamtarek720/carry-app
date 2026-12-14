@@ -556,7 +556,7 @@ function drawDataForm(rows, canW) {
     if (t.startsWith('yesno:')) { const [yes, no] = t.slice(6).split('|'); return '<div class="fld">' + lab + '<select id="' + id + '">' + opt('false', no, !val(k)) + opt('true', yes, !!val(k)) + '</select></div>'; }
     const [kind, src] = t.split(':'), items = kind === 'select' ? LISTS[src].map(x => [x, x]) : S.ref[src].map(x => [x.id, x.name]);
     return '<div class="fld">' + lab + '<select id="' + id + '">' + (req ? '' : opt('', '—', val(k) === '')) + items.map(([a, b]) => opt(a, b, String(val(k)) === String(a))).join('') + '</select></div>';
-  }).join('') + (S.ent === 'stages' ? '<p class="hint">بعد الحفظ الترتيب بيزيد لوحده، فتقدر تكتب مراحل الخط ورا بعض بسرعة. آخر رقم ترتيب في الموديل هو المرحلة اللي بيتحسب منها المنتج المنتهي.</p>' : '') +
+  }).join('') + (S.ent === 'stages' ? '<p class="hint">لو كتبت رقم ترتيب موجود، المرحلة دي هتاخده والمراحل اللي بعده هتتأخر رقم لوحدها، ولو مسحت مرحلة اللي بعدها بيطلعوا رقم. بعد الحفظ الترتيب بيزيد لوحده، فتقدر تكتب مراحل الخط ورا بعض بسرعة. آخر رقم ترتيب في الموديل هو المرحلة اللي بيتحسب منها المنتج المنتهي.</p>' : '') +
     '<div class="acts"><button id="dSave">' + (r ? 'حفظ التعديل' : 'إضافة') + '</button>' + (r ? '<button class="ghost" id="dCancel">إلغاء</button>' : '') + '</div>' +
     (!r && e.byModel ? bulkHtml() : '');
   if (r) $('dCancel').onclick = () => { S.edit = null; drawData(); };
