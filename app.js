@@ -114,30 +114,29 @@ function bindDayNav(redraw) {
 
 // ---------- view: home ----------
 async function vHome() {
-  const v = $('view');
-  v.innerHTML = '<h1>لوحة المصنع</h1><p class="mute" id="st">بيحمّل…</p><div class="kpis" id="kp"></div>' +
-    '<div class="grid"><section class="box"><h2>أوامر التصنيع المفتوحة</h2><div id="hOrd"></div></section>' +
-    '<section class="box"><h2>العمال</h2><div id="hW"></div></section>' +
-    '<section class="box"><h2>الموديلات</h2><div id="hM"></div></section>' +
-    '<section class="box"><h2>آخر سجلات الإنتاج</h2><div id="hL"></div></section></div>';
-  const {data: logs, error} = await sb.from('production_logs').select('work_date,worker_name_snapshot,stage_name_snapshot,hours,pieces,rejected').order('work_date', {ascending: false}).limit(15);
+  const v = $('view'), t0 = today();
+  v.innerHTML = '<h1>لوحة المصنع</h1><p class="mute" style="margin:6px 0 0">' + esc(dayLabel(t0)) + ' · دوس على أي مربع يفتحلك الشاشة بتاعته</p><div class="tiles" id="kp"><p class="mute">بيحمّل…</p></div>';
+  const [att, lg] = await Promise.all([
+    sb.from('attendance').select('worker_id').eq('work_date', t0),
+    sb.from('production_logs').select('pieces,rejected,stage_id').eq('work_date', t0)
+  ]);
   if (S.view !== 'home') return;
-  if (error) { $('st').textContent = errMsg(error); return; }
-  const oo = openOrders(), money = can('money');
-  const sc = {}; S.ref.stages.forEach(s => { if (s.model_id) sc[s.model_id] = (sc[s.model_id] || 0) + 1; });
-  $('st').textContent = dayLabel(today());
-  $('kp').innerHTML = [['أوامر مفتوحة', oo.length, 1], ['عمال', S.ref.workers.filter(w => w.active_status !== 'متوقف').length], ['موديلات', S.ref.models.length], ['مراحل', S.ref.stages.length]]
-    .map(k => '<div class="kpi' + (k[2] ? ' key' : '') + '"><b>' + esc(fmt(k[1])) + '</b>' + esc(k[0]) + '</div>').join('');
-  $('hOrd').innerHTML = table(oo, [['رقم', o => o.order_no, 0, 1], ['العميل', o => o.client_name_snapshot], ['الموديل', o => o.model_name_snapshot], ['الكمية', o => fmt(o.quantity), 1], ['التسليم', o => o.due_date || '', 0, 1], ['الحالة', o => o.status]], {empty: 'مفيش أوامر مفتوحة.'});
-  const wc = [['كود', w => w.code], ['الاسم', w => w.name], ['القسم', w => w.dept || '']];
-  if (money) wc.push(['سعر الساعة', w => fmt(w.hourly_rate), 1]);
-  wc.push(['الحالة', w => w.active_status || '']);
-  $('hW').innerHTML = table(S.ref.workers, wc);
-  const mc = [['كود', m => m.code || ''], ['الموديل', m => m.name]];
-  if (money) mc.push(['سعر القطعة', m => fmt(m.price_per_piece), 1]);
-  mc.push(['مراحل', m => fmt(sc[m.id] || 0), 1]);
-  $('hM').innerHTML = table(S.ref.models, mc);
-  $('hL').innerHTML = table(logs, [['التاريخ', l => l.work_date, 0, 1], ['العامل', l => l.worker_name_snapshot], ['المرحلة', l => l.stage_name_snapshot], ['ساعات', l => fmt(l.hours), 1], ['قطع', l => fmt(l.pieces), 1], ['مرفوض', l => fmt(l.rejected), 1]]);
+  const O = S.ref.orders, open = openOrders(), done = O.filter(o => o.status === 'منتهي');
+  const late = open.filter(o => o.due_date && o.due_date < t0);
+  const present = new Set((att.data || []).map(r => r.worker_id)).size, active = S.ref.workers.filter(w => w.active_status !== 'متوقف').length;
+  const pcs = (lg.data || []).filter(r => !isSup(r.stage_id)).reduce((x, r) => x + Number(r.pieces), 0);
+  const T = [
+    {n: open.length, l: 'أوامر مفتوحة', key: 1, go: () => { S.ordFilter = 'open'; S.ord = null; location.hash = 'orders'; }},
+    {n: done.length, l: 'أوامر منتهية', go: () => { S.ordFilter = 'done'; S.ord = null; location.hash = 'orders'; }},
+    {n: late.length, l: 'أوامر متأخرة عن التسليم', bad: late.length > 0, go: () => { S.ordFilter = 'late'; S.ord = null; location.hash = 'orders'; }},
+    {n: present + ' من ' + active, l: 'حضروا النهارده', go: () => { S.day = t0; location.hash = 'attendance'; }},
+    {n: fmt(pcs), l: 'قطع اتعملت النهارده', go: () => { S.day = t0; location.hash = 'production'; }},
+    {n: S.ref.workers.length, l: 'عمال', go: () => { S.ent = 'workers'; S.edit = null; location.hash = 'data'; }},
+    {n: S.ref.models.length, l: 'موديلات', go: () => { S.ent = 'models'; S.edit = null; location.hash = 'data'; }},
+    {n: S.ref.stages.length, l: 'مراحل', go: () => { S.ent = 'stages'; S.edit = null; location.hash = 'data'; }}
+  ];
+  $('kp').innerHTML = T.map((k, i) => '<button class="kpi tile' + (k.key ? ' key' : '') + (k.bad ? ' bad' : '') + '" data-t="' + i + '"><b>' + esc(typeof k.n === 'number' ? fmt(k.n) : k.n) + '</b>' + esc(k.l) + '</button>').join('');
+  $('kp').querySelectorAll('[data-t]').forEach(b => b.onclick = () => T[+b.dataset.t].go());
 }
 
 // ---------- view: attendance ----------
@@ -347,7 +346,7 @@ function drawVoiceCards() {
 async function vOrders() {
   const v = $('view'), w = can('ordW');
   v.innerHTML = '<div class="head"><h1>أوامر التصنيع</h1>' + (w ? '<button id="oNew">+ أمر جديد</button>' : '') + '</div>' +
-    '<div class="seg" role="group" aria-label="عرض"><button data-f="open" aria-pressed="' + (S.ordFilter === 'open') + '">المفتوحة</button><button data-f="all" aria-pressed="' + (S.ordFilter === 'all') + '">الكل</button></div>' +
+    '<div class="seg" role="group" aria-label="عرض"><button data-f="open" aria-pressed="' + (S.ordFilter === 'open') + '">المفتوحة</button><button data-f="late" aria-pressed="' + (S.ordFilter === 'late') + '">المتأخرة</button><button data-f="done" aria-pressed="' + (S.ordFilter === 'done') + '">المنتهية</button><button data-f="all" aria-pressed="' + (S.ordFilter === 'all') + '">الكل</button></div>' +
     '<div class="split"><section class="box" id="oSide"><div id="oList" class="olist"><p class="mute">بيحمّل…</p></div></section><section class="box" id="oDet"></section></div>';
   if (w) $('oNew').onclick = () => { S.newOrd = true; S.ord = null; drawOrders(); $('oDet').scrollIntoView({behavior: 'smooth', block: 'start'}); };
   v.querySelectorAll('[data-f]').forEach(b => b.onclick = () => { S.ordFilter = b.dataset.f; vOrders(); });
@@ -377,7 +376,8 @@ function ordStats(o) {
 }
 const stChip = s => s === 'منتهي' ? 'green' : s === 'ملغي' || s === 'استلام أوردر' ? 'gray' : '';
 function drawOrders() {
-  const list = (S.ordFilter === 'open' ? openOrders() : S.ref.orders);
+  const isLate = o => !!(o.due_date && o.due_date < today() && o.status !== 'منتهي' && o.status !== 'ملغي');
+  const list = S.ordFilter === 'open' ? openOrders() : S.ordFilter === 'done' ? S.ref.orders.filter(o => o.status === 'منتهي') : S.ordFilter === 'late' ? S.ref.orders.filter(isLate) : S.ref.orders;
   $('oList').innerHTML = list.length ? list.map(o => {
     const t = ordStats(o), pc = o.quantity > 0 ? Math.min(100, Math.round(t.fin / o.quantity * 100)) : 0;
     return '<button class="ocard' + (S.ord === o.id ? ' on' : '') + '" data-o="' + esc(o.id) + '"><div class="l1"><span class="nw">' + esc(o.order_no) + '</span><span>' +
@@ -385,7 +385,7 @@ function drawOrders() {
       '<div class="l2">' + esc(o.client_name_snapshot || '') + ' · ' + esc(o.model_name_snapshot || '') + '</div>' +
       '<div class="l2"><span class="nw">' + esc(fmt(t.fin)) + ' / ' + esc(fmt(o.quantity)) + ' قطعة منتهية</span>' + (o.due_date ? ' · تسليم <span dir="ltr" class="nw">' + esc(o.due_date) + '</span>' : '') + '</div>' +
       '<div class="bar"><i style="width:' + pc + '%"></i></div></button>';
-  }).join('') : '<div class="empty">' + (S.ordFilter === 'open' ? 'مفيش أوامر مفتوحة.' : 'مفيش أوامر لسه.') + '</div>';
+  }).join('') : '<div class="empty">' + ({open: 'مفيش أوامر مفتوحة.', done: 'مفيش أوامر منتهية لسه.', late: 'مفيش أوامر متأخرة.'}[S.ordFilter] || 'مفيش أوامر لسه.') + '</div>';
   $('oList').querySelectorAll('[data-o]').forEach(b => b.onclick = () => { S.ord = b.dataset.o; S.newOrd = false; drawOrders(); $('oDet').scrollIntoView({behavior: 'smooth', block: 'start'}); });
   if (S.newOrd) return drawNewOrder();
   const o = S.ord && byId(S.ref.orders, S.ord);

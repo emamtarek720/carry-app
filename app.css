@@ -114,3 +114,10 @@ tfoot td{font-weight:700;border-bottom:0}
 .vcard .row3{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .vcard .fld{margin-top:8px}
 @media(max-width:480px){.vcard .row3.wm{grid-template-columns:1fr}}
+
+/* dashboard tiles: each one opens its screen */
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-top:18px}
+.kpi.tile{display:block;width:100%;min-height:96px;text-align:start;font:inherit;font-weight:400;color:var(--ink);cursor:pointer;transition:transform .12s,border-color .12s}
+.kpi.tile.key{color:#101418}
+.kpi.tile:hover{border-color:var(--ink);transform:translateY(-2px)}
+.kpi.tile b{font-size:clamp(26px,5vw,36px)}
