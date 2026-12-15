@@ -117,20 +117,26 @@ async function vHome() {
   const v = $('view'), t0 = today();
   v.innerHTML = '<h1>لوحة المصنع</h1><p class="mute" style="margin:6px 0 0">' + esc(dayLabel(t0)) + ' · دوس على أي مربع يفتحلك الشاشة بتاعته</p><div class="tiles" id="kp"><p class="mute">بيحمّل…</p></div>';
   const [att, lg] = await Promise.all([
-    sb.from('attendance').select('worker_id').eq('work_date', t0),
-    sb.from('production_logs').select('pieces,rejected,stage_id').eq('work_date', t0)
+    sb.from('attendance').select('worker_id,hours,hourly_rate_snapshot').eq('work_date', t0),
+    sb.from('production_logs').select('pieces,rejected,stage_id,stage_price_snapshot').eq('work_date', t0)
   ]);
   if (S.view !== 'home') return;
   const O = S.ref.orders, open = openOrders(), done = O.filter(o => o.status === 'منتهي');
   const late = open.filter(o => o.due_date && o.due_date < t0);
   const present = new Set((att.data || []).map(r => r.worker_id)).size, active = S.ref.workers.filter(w => w.active_status !== 'متوقف').length;
   const pcs = (lg.data || []).filter(r => !isSup(r.stage_id)).reduce((x, r) => x + Number(r.pieces), 0);
+  // money of the day: what the stages done are worth (pieces x stage price) against what the day's attendance costs in wages
+  const sv = (lg.data || []).reduce((x, r) => x + Number(r.pieces) * Number(r.stage_price_snapshot || 0), 0);
+  const wg = (att.data || []).reduce((x, r) => x + Number(r.hours) * Number(r.hourly_rate_snapshot), 0), mon = can('money');
   const T = [
     {n: open.length, l: 'أوامر مفتوحة', key: 1, go: () => { S.ordFilter = 'open'; S.ord = null; location.hash = 'orders'; }},
     {n: done.length, l: 'أوامر منتهية', go: () => { S.ordFilter = 'done'; S.ord = null; location.hash = 'orders'; }},
     {n: late.length, l: 'أوامر متأخرة عن التسليم', bad: late.length > 0, go: () => { S.ordFilter = 'late'; S.ord = null; location.hash = 'orders'; }},
     {n: present + ' من ' + active, l: 'حضروا النهارده', go: () => { S.day = t0; location.hash = 'attendance'; }},
     {n: fmt(pcs), l: 'مراحل اتعملت النهارده', go: () => { S.day = t0; location.hash = 'production'; }},
+    {n: money(sv), l: 'قيمة المراحل النهارده', go: () => { S.day = t0; location.hash = 'production'; }},
+    ...(mon ? [{n: money(wg), l: 'أجور العمال النهارده (من الحضور)', go: () => { S.day = t0; location.hash = 'attendance'; }},
+      {n: money(Math.abs(sv - wg)), l: sv - wg >= 0 ? 'قيمة المراحل أكتر من الأجور بـ' : 'الأجور أكتر من قيمة المراحل بـ', bad: sv - wg < 0, go: () => { S.day = t0; location.hash = 'production'; }}] : []),
     {n: S.ref.workers.length, l: 'عمال', go: () => { S.ent = 'workers'; S.edit = null; location.hash = 'data'; }},
     {n: S.ref.models.length, l: 'موديلات', go: () => { S.ent = 'models'; S.edit = null; location.hash = 'data'; }},
     {n: S.ref.stages.length, l: 'مراحل', go: () => { S.ent = 'stages'; S.edit = null; location.hash = 'data'; }}
@@ -210,14 +216,18 @@ async function vProduction() {
   const rows = data, money = can('money');
   const cols = [['العامل', r => r.worker_name_snapshot], ['المرحلة', r => r.stage_name_snapshot + (isSup(r.stage_id) ? ' (مساعدة)' : '') + (r.model_name_snapshot ? ' · ' + r.model_name_snapshot : '')],
     ['الوقت', r => hm(r.start_time) + ' - ' + hm(r.end_time), 0, 1], ['ساعات', r => fmt(r.hours), 1], ['قطع', r => fmt(r.pieces), 1], ['مرفوض', r => fmt(r.rejected), 1],
-    ['قطعة/ساعة', r => r.hours > 0 && !isSup(r.stage_id) ? fmt(r.pieces / r.hours, 1) : '', 1], ['أمر', r => r.order_no || '', 0, 1]];
+    ['قطعة/ساعة', r => r.hours > 0 && !isSup(r.stage_id) ? fmt(r.pieces / r.hours, 1) : '', 1], ['قيمة المرحلة', r => fmt(r.pieces * (r.stage_price_snapshot || 0)), 1], ['أمر', r => r.order_no || '', 0, 1]];
   if (money) cols.push(['تكلفة', r => fmt(r.hours * r.hourly_rate_snapshot), 1]);
   const P = rows.reduce((x, r) => x + Number(r.pieces), 0), R = rows.reduce((x, r) => x + Number(r.rejected), 0), H = rows.reduce((x, r) => x + Number(r.hours), 0);
+  const SV = rows.reduce((x, r) => x + Number(r.pieces) * Number(r.stage_price_snapshot || 0), 0);
+  let WG = null;
+  if (money) { const a = await sb.from('attendance').select('hours,hourly_rate_snapshot').eq('work_date', S.day); if (S.view !== 'production') return; if (!a.error) WG = a.data.reduce((x, r) => x + r.hours * r.hourly_rate_snapshot, 0); }
   $('pList').innerHTML = table(rows, cols, {
     empty: 'لسه مفيش شغل متسجل اليوم ده.', sel: r => r.id === S.edit,
     acts: r => (w ? '<button class="ghost sm" data-ed="' + esc(r.id) + '">تعديل</button> ' : '') + (can('logD') ? '<button class="danger sm" data-del="' + esc(r.id) + '">حذف</button>' : ''),
-    foot: rows.length ? 'الإجمالي: ' + fmt(P) + ' قطعة · مرفوض ' + fmt(R) + (P + R > 0 ? ' (' + fmt(R / (P + R) * 100, 1) + '%)' : '') + ' · ' + fmt(H) + ' ساعة' : ''
-  });
+    foot: rows.length ? 'الإجمالي: ' + fmt(P) + ' قطعة · مرفوض ' + fmt(R) + (P + R > 0 ? ' (' + fmt(R / (P + R) * 100, 1) + '%)' : '') + ' · ' + fmt(H) + ' ساعة · قيمة المراحل ' + fmt(SV) + ' ج' : ''
+  }) + (WG !== null && (rows.length || WG) ? '<div class="kpis" style="margin-top:12px"><div class="kpi"><b>' + esc(fmt(SV) + ' ج') + '</b>قيمة المراحل اللي اتعملت</div><div class="kpi"><b>' + esc(fmt(WG) + ' ج') + '</b>أجور اليوم (من الحضور)</div>' +
+    '<div class="kpi' + (SV - WG < 0 ? ' bad' : ' key') + '"><b>' + esc(fmt(Math.abs(SV - WG)) + ' ج') + '</b>' + (SV - WG >= 0 ? 'المراحل أكتر من الأجور بـ' : 'الأجور أكتر من المراحل بـ') + '</div></div>' + (WG === 0 && rows.length ? '<p class="hint" style="color:var(--bad)">لسه مفيش حضور متسجل اليوم ده، فالأجور صفر.</p>' : '') : '');
   $('pList').querySelectorAll('[data-ed]').forEach(b => b.onclick = () => { S.edit = b.dataset.ed; drawLogForm(rows); $('pList').querySelectorAll('tr').forEach(tr => tr.classList.toggle('sel', !!tr.querySelector('[data-ed="' + S.edit + '"]'))); $('pForm').scrollIntoView({behavior: 'smooth', block: 'start'}); });
   $('pList').querySelectorAll('[data-del]').forEach(b => armDelete(b, async () => { if (await del('production_logs', b.dataset.del)) { if (S.edit === b.dataset.del) S.edit = null; vProduction(); } }));
   if (w) drawLogForm(rows);
@@ -993,15 +1003,16 @@ async function drawReports() {
   body.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { R.mode = b.dataset.rm; drawReports(); });
   const mv = n => { const d = parseDay(R.ref); if (R.mode === 'week') d.setDate(d.getDate() + 7 * n); else { d.setDate(1); d.setMonth(d.getMonth() + n); } R.ref = ymd(d); drawReports(); };
   $('rpPrev').onclick = () => mv(-1); $('rpNext').onclick = () => mv(1);
-  const {data: logs, error} = await sb.from('production_logs').select('work_date,worker_id,worker_name_snapshot,stage_id,model_id,model_name_snapshot,stage_order_snapshot,pieces,rejected,hours,hourly_rate_snapshot').gte('work_date', a).lte('work_date', z);
+  const {data: logs, error} = await sb.from('production_logs').select('work_date,worker_id,worker_name_snapshot,stage_id,model_id,model_name_snapshot,stage_order_snapshot,stage_price_snapshot,pieces,rejected,hours,hourly_rate_snapshot').gte('work_date', a).lte('work_date', z);
   if (S.view !== 'money' || S.msub !== 'reports') return;
   if (error) { $('rpBody').textContent = errMsg(error); return; }
-  const inP = d => d >= a && d <= z, P = {}, D = {}, C = {}, W = {}, dd = k => D[k] || (D[k] = {fin: 0, lab: 0, exp: 0, dl: 0, pay: 0});
+  const inP = d => d >= a && d <= z, P = {}, D = {}, C = {}, W = {}, dd = k => D[k] || (D[k] = {fin: 0, lab: 0, exp: 0, dl: 0, pay: 0, sv: 0});
   let TL = 0, TF = 0, TJ = 0, TE = 0, TR = 0, TA = 0, TC = 0, LA = 0;
   logs.forEach(r => {
     const st = byId(S.ref.stages, r.stage_id), m = (st ? st.model_id : r.model_id) || '', o = st ? (+st.display_order || 0) : (+r.stage_order_snapshot || 0), lb = r.hours * r.hourly_rate_snapshot;
     const mo = byId(S.ref.models, m), p = P[m] || (P[m] = {id: m, n: m ? ((mo || {}).name || r.model_name_snapshot || 'موديل') : 'بدون موديل', pr: mo ? +mo.price_per_piece : 0, fin: 0, rej: 0, lab: 0, dir: 0, dirH: 0, sup: 0});
     const sup = !!(st && st.is_support);
+    dd(r.work_date).sv += (+r.pieces || 0) * (+r.stage_price_snapshot || 0);
     p.lab += lb; if (sup) p.sup += lb; else { p.dir += lb; p.dirH += +r.hours; } p.rej += +r.rejected; LA += lb; TJ += +r.rejected; dd(r.work_date);
     const wk = W[r.worker_id] || (W[r.worker_id] = {n: r.worker_name_snapshot, h: 0, pc: 0, rj: 0, sh: 0}); if (sup) wk.sh += +r.hours; else { wk.h += +r.hours; wk.pc += +r.pieces; wk.rj += +r.rejected; }
     if (o > 0 && m && o === lastStage(m)) { p.fin += +r.pieces; TF += +r.pieces; dd(r.work_date).fin += +r.pieces; }
@@ -1039,7 +1050,7 @@ async function drawReports() {
   if (dl.length) h += '<section class="box"><h2>التسليمات حسب الموديل</h2>' + table(Object.values(DM).sort((x, y) => y.q - x.q), [['الموديل', m => m.n], ['الكمية', m => fmt(m.q), 1], ['القيمة', m => money(m.v), 1]]) +
     '<h3 style="margin-top:14px">حسب العميل</h3>' + table(Object.values(DC).sort((x, y) => y.q - x.q), [['العميل', c => c.n], ['الكمية', c => fmt(c.q), 1], ['القيمة', c => money(c.v), 1]]) + '</section>';
   if (Object.keys(C).length) h += '<section class="box"><h2>المصروفات حسب البند</h2>' + table(Object.keys(C).sort((x, y) => C[y] - C[x]), [['البند', c => c], ['المبلغ', c => money(C[c]), 1]]) + '</section>';
-  h += '<section class="box"><h2>حسب اليوم</h2>' + table(Object.keys(D).sort(), [['اليوم', d => d, 0, 1], ['منتهي', d => fmt(D[d].fin), 1], ['عمالة', d => money(D[d].lab), 1], ['مصروفات', d => money(D[d].exp), 1], ['مسلّم', d => fmt(D[d].dl), 1], ['محصّل', d => money(D[d].pay), 1]]) + '</section></div>';
+  h += '<section class="box"><h2>حسب اليوم</h2>' + table(Object.keys(D).sort(), [['اليوم', d => d, 0, 1], ['منتهي', d => fmt(D[d].fin), 1], ['قيمة المراحل', d => money(D[d].sv), 1], ['أجور الحضور', d => money(D[d].lab), 1], ['الفرق', d => money(D[d].sv - D[d].lab), 1], ['مصروفات', d => money(D[d].exp), 1], ['مسلّم', d => fmt(D[d].dl), 1], ['محصّل', d => money(D[d].pay), 1]]) + '</section></div>';
   h += '<p class="hint">المنتج المنتهي = القطع المتسجلة على آخر مرحلة في خط الموديل (أعلى رقم ترتيب). الإيراد التقديري = القطع المنتهية × سعر التصنيع الحالي. الإيراد الفعلي = القطع المسلّمة × سعر التصنيع وقت التسليم. صافي الربح = الإيراد - أجور الحضور - مصروفات المصنع. المدفوع للعمال جزء من الأجور فمش بيتحسب مرتين، والمصروفات على حساب عملاء مش بتتحسب على المصنع.</p>';
   $('rpBody').innerHTML = h;
 }
