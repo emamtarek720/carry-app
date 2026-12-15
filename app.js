@@ -130,7 +130,7 @@ async function vHome() {
     {n: done.length, l: 'أوامر منتهية', go: () => { S.ordFilter = 'done'; S.ord = null; location.hash = 'orders'; }},
     {n: late.length, l: 'أوامر متأخرة عن التسليم', bad: late.length > 0, go: () => { S.ordFilter = 'late'; S.ord = null; location.hash = 'orders'; }},
     {n: present + ' من ' + active, l: 'حضروا النهارده', go: () => { S.day = t0; location.hash = 'attendance'; }},
-    {n: fmt(pcs), l: 'قطع اتعملت النهارده', go: () => { S.day = t0; location.hash = 'production'; }},
+    {n: fmt(pcs), l: 'مراحل اتعملت النهارده', go: () => { S.day = t0; location.hash = 'production'; }},
     {n: S.ref.workers.length, l: 'عمال', go: () => { S.ent = 'workers'; S.edit = null; location.hash = 'data'; }},
     {n: S.ref.models.length, l: 'موديلات', go: () => { S.ent = 'models'; S.edit = null; location.hash = 'data'; }},
     {n: S.ref.stages.length, l: 'مراحل', go: () => { S.ent = 'stages'; S.edit = null; location.hash = 'data'; }}
