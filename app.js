@@ -23,12 +23,13 @@ async function all(mk) {
   }
 }
 // dashboard periods: day, week (Saturday to today), month to date, year to date
-const PERIODS = {day: 'النهارده', week: 'الأسبوع ده', month: 'الشهر ده', year: 'السنة دي'};
+const PERIODS = {day: 'النهارده', week: 'الأسبوع ده', month: 'الشهر ده', year: 'السنة دي', custom: 'في الفترة دي'};
 function periodRange(k) {
   const t = new Date(), a = new Date(t);
   if (k === 'week') a.setDate(t.getDate() - (t.getDay() + 1) % 7);
   if (k === 'month') a.setDate(1);
   if (k === 'year') { a.setMonth(0); a.setDate(1); }
+  if (k === 'custom') { const c = S.hr || {}; const f = c.f || ymd(t), z = c.t || ymd(t); return f <= z ? {a: f, z} : {a: z, z: f}; }
   return {a: ymd(a), z: ymd(t)};
 }
 const srt = (p, k) => p.then(r => (r.data && r.data.sort((x, y) => String(x[k]).localeCompare(String(y[k]))), r));
@@ -136,18 +137,22 @@ function bindDayNav(redraw) {
 async function vHome() {
   const v = $('view'), t0 = today();
   if (!S.hp) S.hp = mem('hp') || 'day';
+  if (!S.hr) { try { S.hr = JSON.parse(mem('hr') || 'null'); } catch (e) {} if (!S.hr) { const m = monthRange(); S.hr = {f: m.f, t: t0}; } }
   const P = S.hp, {a, z} = periodRange(P), L = PERIODS[P];
   v.innerHTML = '<h1>لوحة المصنع</h1><p class="mute" style="margin:6px 0 10px">' + esc(dayLabel(t0)) + ' · دوس على أي مربع يفتحلك الشاشة بتاعته</p>' +
-    '<div class="seg" role="group" aria-label="الفترة">' + Object.keys(PERIODS).map(k => '<button data-p="' + k + '" aria-pressed="' + (P === k) + '">' + esc({day: 'اليوم', week: 'الأسبوع', month: 'الشهر', year: 'السنة'}[k]) + '</button>').join('') + '</div>' +
-    (P !== 'day' ? '<p class="mute" style="margin:-4px 0 8px">من <span dir="ltr" class="nw">' + esc(a) + '</span> لحد النهارده' + (P === 'week' ? ' · الأسبوع بيبدأ السبت' : '') + '</p>' : '') +
+    '<div class="seg" role="group" aria-label="الفترة">' + Object.keys(PERIODS).map(k => '<button data-p="' + k + '" aria-pressed="' + (P === k) + '">' + esc({day: 'اليوم', week: 'الأسبوع', month: 'الشهر', year: 'السنة', custom: 'فترة أختارها'}[k]) + '</button>').join('') + '</div>' +
+    (P === 'custom' ? '<div class="row2" style="max-width:520px;margin:-4px 0 10px"><div class="fld" style="margin-top:0"><label for="hF">من</label><input type="date" id="hF" value="' + esc(a) + '"></div>' +
+      '<div class="fld" style="margin-top:0"><label for="hT">إلى</label><input type="date" id="hT" value="' + esc(z) + '"></div></div>' :
+    P !== 'day' ? '<p class="mute" style="margin:-4px 0 8px">من <span dir="ltr" class="nw">' + esc(a) + '</span> لحد النهارده' + (P === 'week' ? ' · الأسبوع بيبدأ السبت' : '') + '</p>' : '') +
     '<div class="tiles" id="kp"><p class="mute">بيحمّل…</p></div>';
   v.querySelectorAll('[data-p]').forEach(b => b.onclick = () => { S.hp = b.dataset.p; mem('hp', S.hp); vHome(); });
+  if ($('hF')) { const ch = () => { if (!$('hF').value || !$('hT').value) return; S.hr = {f: $('hF').value, t: $('hT').value}; mem('hr', JSON.stringify(S.hr)); vHome(); }; $('hF').onchange = ch; $('hT').onchange = ch; }
   const [att, lg, attT] = await Promise.all([
     all(() => sb.from('attendance').select('worker_id,hours,hourly_rate_snapshot').gte('work_date', a).lte('work_date', z)),
     all(() => sb.from('production_logs').select('pieces,rejected,stage_id,stage_price_snapshot').gte('work_date', a).lte('work_date', z)),
     P === 'day' ? null : sb.from('attendance').select('worker_id').eq('work_date', t0)
   ]);
-  if (S.view !== 'home' || S.hp !== P) return;
+  if (S.view !== 'home' || S.hp !== P || periodRange(P).a !== a || periodRange(P).z !== z) return;
   const O = S.ref.orders, open = openOrders(), done = O.filter(o => o.status === 'منتهي');
   const late = open.filter(o => o.due_date && o.due_date < t0);
   const present = new Set(((attT || att).data || []).map(r => r.worker_id)).size, active = S.ref.workers.filter(w => w.active_status !== 'متوقف').length;
@@ -156,7 +161,7 @@ async function vHome() {
   const sv = (lg.data || []).reduce((x, r) => x + Number(r.pieces) * Number(r.stage_price_snapshot || 0), 0);
   const wg = (att.data || []).reduce((x, r) => x + Number(r.hours) * Number(r.hourly_rate_snapshot), 0), mon = can('money');
   // a day opens that day's screen; a longer period opens the reports for it (money roles)
-  const per = scr => () => { if (P === 'day' || !mon) { S.day = t0; location.hash = scr; } else { S.msub = 'reports'; S.rp = {mode: P === 'week' ? 'week' : 'month', ref: t0}; location.hash = 'money'; } };
+  const per = scr => () => { if (P === 'day' || !mon) { S.day = t0; location.hash = scr; } else { S.msub = 'reports'; S.rp = {mode: P === 'week' ? 'week' : 'month', ref: P === 'custom' ? z : t0}; location.hash = 'money'; } };
   const T = [
     {n: open.length, l: 'أوامر مفتوحة', key: 1, go: () => { S.ordFilter = 'open'; S.ord = null; location.hash = 'orders'; }},
     {n: done.length, l: 'أوامر منتهية', go: () => { S.ordFilter = 'done'; S.ord = null; location.hash = 'orders'; }},
