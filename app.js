@@ -12,6 +12,26 @@ const ymd = d => d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDa
 const today = () => ymd(new Date());
 const parseDay = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
 const addDays = (s, n) => { const d = parseDay(s); d.setDate(d.getDate() + n); return ymd(d); };
+// Supabase returns at most 1000 rows per request: fetch in pages so a month or a year is never cut short
+async function all(mk) {
+  let out = [];
+  for (let i = 0; ; i += 1000) {
+    const {data, error} = await mk().order('id').range(i, i + 999);
+    if (error) return {data: null, error};
+    out = out.concat(data || []);
+    if (!data || data.length < 1000) return {data: out, error: null};
+  }
+}
+// dashboard periods: day, week (Saturday to today), month to date, year to date
+const PERIODS = {day: 'النهارده', week: 'الأسبوع ده', month: 'الشهر ده', year: 'السنة دي'};
+function periodRange(k) {
+  const t = new Date(), a = new Date(t);
+  if (k === 'week') a.setDate(t.getDate() - (t.getDay() + 1) % 7);
+  if (k === 'month') a.setDate(1);
+  if (k === 'year') { a.setMonth(0); a.setDate(1); }
+  return {a: ymd(a), z: ymd(t)};
+}
+const srt = (p, k) => p.then(r => (r.data && r.data.sort((x, y) => String(x[k]).localeCompare(String(y[k]))), r));
 const dayLabel = s => parseDay(s).toLocaleDateString('ar-EG-u-nu-latn', {weekday: 'long', day: 'numeric', month: 'long'});
 const hm = t => String(t || '').slice(0, 5);
 const OT = 10; // hours per day before overtime (same hourly rate)
@@ -115,28 +135,37 @@ function bindDayNav(redraw) {
 // ---------- view: home ----------
 async function vHome() {
   const v = $('view'), t0 = today();
-  v.innerHTML = '<h1>لوحة المصنع</h1><p class="mute" style="margin:6px 0 0">' + esc(dayLabel(t0)) + ' · دوس على أي مربع يفتحلك الشاشة بتاعته</p><div class="tiles" id="kp"><p class="mute">بيحمّل…</p></div>';
-  const [att, lg] = await Promise.all([
-    sb.from('attendance').select('worker_id,hours,hourly_rate_snapshot').eq('work_date', t0),
-    sb.from('production_logs').select('pieces,rejected,stage_id,stage_price_snapshot').eq('work_date', t0)
+  if (!S.hp) S.hp = mem('hp') || 'day';
+  const P = S.hp, {a, z} = periodRange(P), L = PERIODS[P];
+  v.innerHTML = '<h1>لوحة المصنع</h1><p class="mute" style="margin:6px 0 10px">' + esc(dayLabel(t0)) + ' · دوس على أي مربع يفتحلك الشاشة بتاعته</p>' +
+    '<div class="seg" role="group" aria-label="الفترة">' + Object.keys(PERIODS).map(k => '<button data-p="' + k + '" aria-pressed="' + (P === k) + '">' + esc({day: 'اليوم', week: 'الأسبوع', month: 'الشهر', year: 'السنة'}[k]) + '</button>').join('') + '</div>' +
+    (P !== 'day' ? '<p class="mute" style="margin:-4px 0 8px">من <span dir="ltr" class="nw">' + esc(a) + '</span> لحد النهارده' + (P === 'week' ? ' · الأسبوع بيبدأ السبت' : '') + '</p>' : '') +
+    '<div class="tiles" id="kp"><p class="mute">بيحمّل…</p></div>';
+  v.querySelectorAll('[data-p]').forEach(b => b.onclick = () => { S.hp = b.dataset.p; mem('hp', S.hp); vHome(); });
+  const [att, lg, attT] = await Promise.all([
+    all(() => sb.from('attendance').select('worker_id,hours,hourly_rate_snapshot').gte('work_date', a).lte('work_date', z)),
+    all(() => sb.from('production_logs').select('pieces,rejected,stage_id,stage_price_snapshot').gte('work_date', a).lte('work_date', z)),
+    P === 'day' ? null : sb.from('attendance').select('worker_id').eq('work_date', t0)
   ]);
-  if (S.view !== 'home') return;
+  if (S.view !== 'home' || S.hp !== P) return;
   const O = S.ref.orders, open = openOrders(), done = O.filter(o => o.status === 'منتهي');
   const late = open.filter(o => o.due_date && o.due_date < t0);
-  const present = new Set((att.data || []).map(r => r.worker_id)).size, active = S.ref.workers.filter(w => w.active_status !== 'متوقف').length;
+  const present = new Set(((attT || att).data || []).map(r => r.worker_id)).size, active = S.ref.workers.filter(w => w.active_status !== 'متوقف').length;
   const pcs = (lg.data || []).filter(r => !isSup(r.stage_id)).reduce((x, r) => x + Number(r.pieces), 0);
-  // money of the day: what the stages done are worth (pieces x stage price) against what the day's attendance costs in wages
+  // money of the period: what the stages done are worth (pieces x stage price) against what the attendance costs in wages
   const sv = (lg.data || []).reduce((x, r) => x + Number(r.pieces) * Number(r.stage_price_snapshot || 0), 0);
   const wg = (att.data || []).reduce((x, r) => x + Number(r.hours) * Number(r.hourly_rate_snapshot), 0), mon = can('money');
+  // a day opens that day's screen; a longer period opens the reports for it (money roles)
+  const per = scr => () => { if (P === 'day' || !mon) { S.day = t0; location.hash = scr; } else { S.msub = 'reports'; S.rp = {mode: P === 'week' ? 'week' : 'month', ref: t0}; location.hash = 'money'; } };
   const T = [
     {n: open.length, l: 'أوامر مفتوحة', key: 1, go: () => { S.ordFilter = 'open'; S.ord = null; location.hash = 'orders'; }},
     {n: done.length, l: 'أوامر منتهية', go: () => { S.ordFilter = 'done'; S.ord = null; location.hash = 'orders'; }},
     {n: late.length, l: 'أوامر متأخرة عن التسليم', bad: late.length > 0, go: () => { S.ordFilter = 'late'; S.ord = null; location.hash = 'orders'; }},
     {n: present + ' من ' + active, l: 'حضروا النهارده', go: () => { S.day = t0; location.hash = 'attendance'; }},
-    {n: fmt(pcs), l: 'مراحل اتعملت النهارده', go: () => { S.day = t0; location.hash = 'production'; }},
-    {n: money(sv), l: 'قيمة المراحل النهارده', go: () => { S.day = t0; location.hash = 'production'; }},
-    ...(mon ? [{n: money(wg), l: 'أجور العمال النهارده (من الحضور)', go: () => { S.day = t0; location.hash = 'attendance'; }},
-      {n: money(Math.abs(sv - wg)), l: sv - wg >= 0 ? 'قيمة المراحل أكتر من الأجور بـ' : 'الأجور أكتر من قيمة المراحل بـ', bad: sv - wg < 0, go: () => { S.day = t0; location.hash = 'production'; }}] : []),
+    {n: fmt(pcs), l: 'مراحل اتعملت ' + L, go: per('production')},
+    {n: money(sv), l: 'قيمة المراحل ' + L, go: per('production')},
+    ...(mon ? [{n: money(wg), l: 'أجور العمال ' + L + ' (من الحضور)', go: per('attendance')},
+      {n: money(Math.abs(sv - wg)), l: sv - wg >= 0 ? 'قيمة المراحل أكتر من الأجور بـ' : 'الأجور أكتر من قيمة المراحل بـ', bad: sv - wg < 0, go: per('production')}] : []),
     {n: S.ref.workers.length, l: 'عمال', go: () => { S.ent = 'workers'; S.edit = null; location.hash = 'data'; }},
     {n: S.ref.models.length, l: 'موديلات', go: () => { S.ent = 'models'; S.edit = null; location.hash = 'data'; }},
     {n: S.ref.stages.length, l: 'مراحل', go: () => { S.ent = 'stages'; S.edit = null; location.hash = 'data'; }}
@@ -361,8 +390,8 @@ async function vOrders() {
   if (w) $('oNew').onclick = () => { S.newOrd = true; S.ord = null; drawOrders(); $('oDet').scrollIntoView({behavior: 'smooth', block: 'start'}); };
   v.querySelectorAll('[data-f]').forEach(b => b.onclick = () => { S.ordFilter = b.dataset.f; vOrders(); });
   const [lg, rc, dv] = await Promise.all([
-    sb.from('production_logs').select('order_no,stage_id,stage_order_snapshot,stage_price_snapshot,pieces,rejected,hours,hourly_rate_snapshot').not('order_no', 'is', null),
-    sb.from('receipts').select('*').order('receipt_date', {ascending: false}),
+    all(() => sb.from('production_logs').select('order_no,stage_id,stage_order_snapshot,stage_price_snapshot,pieces,rejected,hours,hourly_rate_snapshot').not('order_no', 'is', null)),
+    all(() => sb.from('receipts').select('*')).then(r => (r.data && r.data.sort((x, y) => String(y.receipt_date).localeCompare(String(x.receipt_date))), r)),
     sb.rpc('order_delivered')
   ]);
   if (S.view !== 'orders') return;
@@ -749,9 +778,9 @@ async function vMoney() {
     $('rF').onchange = go; $('rT').onchange = go;
     $('rMonth').onclick = () => { S.rg = monthRange(); vMoney(); }; $('rAll').onclick = () => { S.rg = {f: '', t: ''}; vMoney(); }; }
   const r = await Promise.all([
-    sb.from('payments').select('*').order('payment_date'), sb.from('expenses').select('*').order('expense_date'),
-    sb.from('deliveries').select('*').order('delivery_date'),
-    sb.from('attendance').select('worker_id,work_date,hours,hourly_rate_snapshot,worker_name_snapshot')
+    srt(all(() => sb.from('payments').select('*')), 'payment_date'), srt(all(() => sb.from('expenses').select('*')), 'expense_date'),
+    srt(all(() => sb.from('deliveries').select('*')), 'delivery_date'),
+    all(() => sb.from('attendance').select('id,worker_id,work_date,hours,hourly_rate_snapshot,worker_name_snapshot'))
   ]);
   if (S.view !== 'money') return;
   const e = r.find(x => x.error); if (e) { $('mBody').textContent = errMsg(e.error); return; }
@@ -1003,7 +1032,7 @@ async function drawReports() {
   body.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { R.mode = b.dataset.rm; drawReports(); });
   const mv = n => { const d = parseDay(R.ref); if (R.mode === 'week') d.setDate(d.getDate() + 7 * n); else { d.setDate(1); d.setMonth(d.getMonth() + n); } R.ref = ymd(d); drawReports(); };
   $('rpPrev').onclick = () => mv(-1); $('rpNext').onclick = () => mv(1);
-  const {data: logs, error} = await sb.from('production_logs').select('work_date,worker_id,worker_name_snapshot,stage_id,model_id,model_name_snapshot,stage_order_snapshot,stage_price_snapshot,pieces,rejected,hours,hourly_rate_snapshot').gte('work_date', a).lte('work_date', z);
+  const {data: logs, error} = await all(() => sb.from('production_logs').select('work_date,worker_id,worker_name_snapshot,stage_id,model_id,model_name_snapshot,stage_order_snapshot,stage_price_snapshot,pieces,rejected,hours,hourly_rate_snapshot').gte('work_date', a).lte('work_date', z));
   if (S.view !== 'money' || S.msub !== 'reports') return;
   if (error) { $('rpBody').textContent = errMsg(error); return; }
   const inP = d => d >= a && d <= z, P = {}, D = {}, C = {}, W = {}, dd = k => D[k] || (D[k] = {fin: 0, lab: 0, exp: 0, dl: 0, pay: 0, sv: 0});
