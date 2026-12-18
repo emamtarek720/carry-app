@@ -1,3 +1,4 @@
 sql/
 supabase/
 .superpowers/
+tests-ui/

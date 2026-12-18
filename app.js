@@ -1006,7 +1006,7 @@ async function drawUsers() {
     '<div class="fld"><label for="uE">الإيميل *</label><input type="email" id="uE" dir="ltr" autocomplete="off"></div>' +
     '<div class="fld"><label for="uP">الباسورد * (8 على الأقل)</label><div style="display:flex;gap:8px"><input type="text" autocomplete="off" id="uP" dir="ltr" autocomplete="off" value="' + genPass() + '"><button class="ghost sm" id="uGen" type="button" style="flex:none">جديد</button></div></div>' +
     '<div class="fld"><label for="uR">الدور *</label><select id="uR">' + ['supervisor', 'accountant', 'viewer', 'manager', 'owner'].filter(k => k !== 'owner' || S.role === 'owner').map(k => opt(k, ROLES[k])).join('') + '</select></div>' +
-    '<p class="hint">مشرف الإنتاج: الحضور والإنتاج والمراحل واستلام الخامات، من غير فلوس. المحاسب: الحسابات والحضور والأوامر والعمال. مشاهد بس: يشوف كل الأرقام من غير أي تعديل. مدير المصنع: كل حاجة ومنها المستخدمين، إلا إنه يعيّن أو يغيّر صاحب مصنع. صاحب المصنع: كل حاجة.</p>' +
+    '<p class="hint">الدور بيملا صلاحيات الشخص كبداية: مشرف الإنتاج (الحضور والإنتاج والمراحل واستلام الخامات، من غير فلوس)، المحاسب (الحسابات والحضور والأوامر والعمال)، مشاهد بس (يشوف من غير تعديل)، مدير المصنع (كل حاجة إلا المستخدمين والصلاحيات). بعد ما تضيفه، دوس "الصلاحيات" جنب اسمه عشان تغيّر أي صفحة. تغيير الدور من القايمة بيرجّع صلاحياته لقالب الدور الجديد.</p>' +
     '<div class="acts"><button id="uSave">إضافة المستخدم</button></div><p class="hint" id="uDone"></p>';
   $('uGen').onclick = () => { $('uP').value = genPass(); };
   $('uSave').onclick = async () => {
@@ -1032,7 +1032,7 @@ async function listUsers() {
     '<div class="mute" style="font-size:13px">' + (u.last_sign_in_at ? 'آخر دخول ' + esc(u.last_sign_in_at.slice(0, 10)) : 'لسه مدخلش') + '</div>' +
     (S.role !== 'owner' && u.role === 'owner' ? '<div style="margin-top:6px"><span class="chip">' + esc(ROLES.owner) + '</span></div></td><td class="a"></td></tr>' :
     '<div class="row2" style="margin-top:8px"><select data-role="' + esc(u.id) + '" aria-label="الدور">' + opt('', 'بدون دور (ممنوع يشوف حاجة)', !u.role) + Object.keys(ROLES).filter(k => k !== 'owner' || S.role === 'owner').map(k => opt(k, ROLES[k], u.role === k)).join('') + '</select>' +
-    '<button class="ghost sm" data-pw="' + esc(u.id) + '">باسورد جديد</button></div><div class="hint" data-pwbox="' + esc(u.id) + '"></div></td>' +
+    '<button class="ghost sm" data-pw="' + esc(u.id) + '">باسورد جديد</button></div>' + (u.role && u.role !== 'owner' ? '<button class="sm" style="margin-top:8px" data-perm="' + esc(u.id) + '">الصلاحيات</button>' : '') + '<div class="hint" data-pwbox="' + esc(u.id) + '"></div></td>' +
     '<td class="a">' + (u.me ? '' : '<button class="danger sm" data-udel="' + esc(u.id) + '">حذف</button>') + '</td></tr>')).join('') + '</tbody></table></div>' +
     '<p class="hint">"بدون دور" بيقفل على الشخص من غير ما تمسح حسابه. المسح نهائي.</p>';
   box.querySelectorAll('[data-role]').forEach(sel => sel.onchange = async () => {
@@ -1046,6 +1046,58 @@ async function listUsers() {
       try { await adminCall({action: 'set_password', id, password: pw}); w.textContent = 'اتغيّر الباسورد لـ: ' + pw + ' — ابعته للشخص.'; } catch (e) { bad(e); } };
   });
   box.querySelectorAll('[data-udel]').forEach(b => armDelete(b, async () => { try { await adminCall({action: 'delete', id: b.dataset.udel}); toast('اتمسح الحساب.'); listUsers(); } catch (e) { bad(e); } }));
+  box.querySelectorAll('[data-perm]').forEach(b => b.onclick = () => drawPerms(users.find(u => u.id === b.dataset.perm)));
+}
+
+// ---------- permissions of one user (owner only; the database refuses anyone else) ----------
+const ACT_AR = {view: 'يشوف', add: 'يضيف', edit: 'يعدّل', delete: 'يمسح'};
+async function drawPerms(u) {
+  const f = $('dForm'); f.innerHTML = '<p class="mute">بيحمّل…</p>'; f.scrollIntoView({behavior: 'smooth', block: 'start'});
+  const [pr, rr, au] = await Promise.all([
+    sb.from('user_permissions').select('resource,can_view,can_add,can_edit,can_delete').eq('user_id', u.id),
+    sb.from('user_roles').select('role,read_only').eq('user_id', u.id).maybeSingle(),
+    sb.from('permission_audit').select('resource,before,after,at').eq('user_id', u.id).order('at', {ascending: false}).limit(20)
+  ]);
+  const e = [pr, rr, au].find(x => x.error); if (e) { f.textContent = errMsg(e.error); return; }
+  const cur = {}; (pr.data || []).forEach(x => { cur[x.resource] = Object.assign({}, x); });
+  const RES = CarryPerms.resources(), TPL = CarryPerms.templates();
+  const box = (res, a, on, dis) => '<input type="checkbox" data-r="' + esc(res) + '" data-a="' + a + '" aria-label="' + esc(ACT_AR[a]) + '"' + (on ? ' checked' : '') + (dis ? ' disabled' : '') + '>';
+  const draw = () => {
+    const ro = $('pRO') ? $('pRO').checked : !!(rr.data && rr.data.read_only);
+    $('pGrid').innerHTML = '<div class="tw"><table class="perm"><thead><tr><th>الصفحة</th>' + CarryPerms.ACTIONS.map(a => '<th>' + ACT_AR[a] + '</th>').join('') + '</tr></thead><tbody>' +
+      RES.map(x => '<tr><td>' + esc(x.label) + '</td>' + CarryPerms.ACTIONS.map(a => '<td>' + (x.actions.includes(a) ? box(x.resource, a, cur[x.resource] && cur[x.resource]['can_' + a], ro && a !== 'view') : '') + '</td>').join('') + '</tr>').join('') +
+      '</tbody></table></div>';
+    $('pGrid').querySelectorAll('input').forEach(i => i.onchange = () => { const x = cur[i.dataset.r] || (cur[i.dataset.r] = {resource: i.dataset.r}); x['can_' + i.dataset.a] = i.checked; });
+  };
+  f.innerHTML = '<h2>صلاحيات <span dir="ltr">' + esc(u.email) + '</span></h2>' +
+    '<p class="hint">اختار كل صفحة يشوفها، ولو يقدر يضيف أو يعدّل أو يمسح فيها. التغيير بيتطبق في الداتابيز على طول، وعنده بعد ما يحدّث الصفحة.</p>' +
+    '<div class="fld"><label class="chk"><input type="checkbox" id="pRO"' + (rr.data && rr.data.read_only ? ' checked' : '') + '> مشاهد بس (يقفل الإضافة والتعديل والمسح كلهم)</label></div>' +
+    '<div class="fld"><label for="pTpl">املا من دور</label><select id="pTpl">' + opt('', '— اختار —') + ['manager', 'accountant', 'supervisor', 'viewer'].map(k => opt(k, ROLES[k])).join('') + '</select></div>' +
+    '<div id="pGrid"></div><div class="acts"><button id="pSave">حفظ الصلاحيات</button><button class="ghost" id="pBack">رجوع</button></div>' +
+    '<h3 style="margin-top:16px">آخر التغييرات</h3>' + ((au.data || []).length ? '<ul class="audit">' + au.data.map(a => '<li><span class="mute" dir="ltr">' + esc(String(a.at).slice(0, 16).replace('T', ' ')) + '</span> ' +
+      esc((RES.find(x => x.resource === a.resource) || {}).label || a.resource) + ': ' + esc(CarryPerms.ACTIONS.filter(k => a.after && a.after['can_' + k]).map(k => ACT_AR[k]).join('، ') || 'ولا حاجة') + '</li>').join('') + '</ul>' : '<p class="mute">لسه مفيش.</p>');
+  draw();
+  $('pRO').onchange = draw;
+  $('pTpl').onchange = () => { const k = $('pTpl').value; if (!k) return;
+    RES.forEach(x => { const t = TPL.find(y => y.role === k && y.resource === x.resource); cur[x.resource] = {resource: x.resource, can_view: !!(t && t.can_view), can_add: !!(t && t.can_add), can_edit: !!(t && t.can_edit), can_delete: !!(t && t.can_delete)}; });
+    $('pRO').checked = k === 'viewer'; draw(); };
+  $('pBack').onclick = () => drawUsers();
+  $('pSave').onclick = async () => {
+    $('pSave').disabled = true;
+    const before = {}; (pr.data || []).forEach(x => { before[x.resource] = x; });
+    const same = (a, b) => CarryPerms.ACTIONS.every(k => !!(a && a['can_' + k]) === !!(b && b['can_' + k]));
+    const rows = RES.filter(x => !same(cur[x.resource], before[x.resource])).map(x => ({user_id: u.id, resource: x.resource,
+      can_view: !!(cur[x.resource] && cur[x.resource].can_view), can_add: !!(cur[x.resource] && cur[x.resource].can_add),
+      can_edit: !!(cur[x.resource] && cur[x.resource].can_edit), can_delete: !!(cur[x.resource] && cur[x.resource].can_delete)}));
+    const ro = $('pRO').checked;
+    let err = null;
+    if (rows.length) { const r = await sb.from('user_permissions').upsert(rows, {onConflict: 'user_id,resource'}).select('resource'); err = r.error || (r.data && r.data.length !== rows.length ? {message: 'row-level security'} : null); }
+    if (!err && ro !== !!(rr.data && rr.data.read_only)) { const r = await sb.from('user_roles').update({read_only: ro}).eq('user_id', u.id).select('user_id'); err = r.error || (!r.data.length ? {message: 'row-level security'} : null); }
+    $('pSave').disabled = false;
+    if (err) return bad(err);
+    toast(rows.length || ro !== !!(rr.data && rr.data.read_only) ? 'اتحفظت الصلاحيات.' : 'مفيش تغيير.');
+    drawPerms(u);
+  };
 }
 
 // ---------- reports (inside money): weekly (Saturday to Friday) or monthly, same rules as the first version ----------
