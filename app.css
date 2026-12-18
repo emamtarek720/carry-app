@@ -124,3 +124,9 @@ tfoot td{font-weight:700;border-bottom:0}
 
 /* big numbers stay whole inside their box: one line, shrunk to fit by fitNums() */
 .kpi b{white-space:nowrap;overflow:hidden;font-variant-numeric:tabular-nums}
+
+.staging{background:#b42318;color:#fff;text-align:center;font-size:13px;padding:4px 8px}
+.perm td,.perm th{text-align:center}.perm td:first-child,.perm th:first-child{text-align:start}
+.perm input[type=checkbox]{width:22px;height:22px}
+.chk{display:flex;gap:8px;align-items:center;font-weight:600}.chk input{width:20px;height:20px}
+.audit{margin:6px 0 0;padding-inline-start:18px;font-size:14px}
