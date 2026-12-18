@@ -124,3 +124,5 @@ tfoot td{font-weight:700;border-bottom:0}
 
 /* big numbers stay whole inside their box: one line, shrunk to fit by fitNums() */
 .kpi b{white-space:nowrap;overflow:hidden;font-variant-numeric:tabular-nums}
+
+.staging{background:#b42318;color:#fff;text-align:center;font-size:13px;padding:4px 8px}

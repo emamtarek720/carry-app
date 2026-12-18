@@ -1,7 +1,11 @@
 {
 // ---------- setup ----------
-const SUPABASE_URL = 'https://alihfjpamofnyxhjxoku.supabase.co';
-const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFsaWhmanBhbW9mbnl4aGp4b2t1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MzA1OTUsImV4cCI6MjExMjMwNjU5NX0.P8JK9lmmYK3wbAPgcr6NcPZF8g7FjLALx1Fks-Ge97k';
+// production URL talks to the live database; any other host (Vercel previews of branches, local tests) talks to staging
+const LIVE = location.hostname === 'carry-app-pi.vercel.app';
+const SUPABASE_URL = LIVE ? 'https://alihfjpamofnyxhjxoku.supabase.co' : 'https://xhhhdpuqvynjdnowilfd.supabase.co';
+const SUPABASE_KEY = LIVE ? 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFsaWhmanBhbW9mbnl4aGp4b2t1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MzA1OTUsImV4cCI6MjExMjMwNjU5NX0.P8JK9lmmYK3wbAPgcr6NcPZF8g7FjLALx1Fks-Ge97k'
+  : 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InhoaGhkcHVxdnluamRub3dpbGZkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3Mjk0NTcsImV4cCI6MjExMjMwNTQ1N30.4srP61ea3qOTlNUWLo-0HFmqVs268agJrGvqdkG2EZI';
+if (!LIVE) document.addEventListener('DOMContentLoaded', () => document.body.insertAdjacentHTML('afterbegin', '<div class="staging">نسخة تجربة · البيانات هنا مش بيانات المصنع الحقيقية</div>'));
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
 const $ = id => document.getElementById(id);
