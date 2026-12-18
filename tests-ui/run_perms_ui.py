@@ -17,7 +17,7 @@ with sync_playwright() as p:
     btn.click(); pg.wait_for_timeout(600)
     exp = pg.query_selector('[data-r=expenses][data-a=delete]')
     check('accountant template: expenses.delete ticked', exp.is_checked())
-    exp.uncheck(); n0 = pg.evaluate("__DB.permission_audit.length")
+    pg.uncheck('[data-r=expenses][data-a=delete]'); n0 = pg.evaluate("__DB.permission_audit.length")
     pg.click('#pSave'); pg.wait_for_timeout(600)
     row = pg.evaluate("__DB.user_permissions.find(x=>x.user_id!=='u1'&&x.resource==='expenses')")
     check('saved: expenses.delete off', row['can_delete'] is False)

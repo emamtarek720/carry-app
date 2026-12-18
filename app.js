@@ -1,11 +1,13 @@
 {
 // ---------- setup ----------
-// production URL talks to the live database; any other host (Vercel previews of branches, local tests) talks to staging
-const LIVE = location.hostname === 'carry-app-pi.vercel.app';
+// The live database is the default. Only branch previews (-git-<branch>- except main) and local test hosts use staging,
+// so any production alias or custom domain stays on live.
+window.CARRY_DB_FOR = h => /^(localhost|127\.0\.0\.1|app\.test)$/.test(h) || (/-git-/.test(h) && !/-git-main-/.test(h)) ? 'staging' : 'live';
+const LIVE = window.CARRY_DB_FOR(location.hostname) === 'live';
 const SUPABASE_URL = LIVE ? 'https://alihfjpamofnyxhjxoku.supabase.co' : 'https://xhhhdpuqvynjdnowilfd.supabase.co';
 const SUPABASE_KEY = LIVE ? 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFsaWhmanBhbW9mbnl4aGp4b2t1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3MzA1OTUsImV4cCI6MjExMjMwNjU5NX0.P8JK9lmmYK3wbAPgcr6NcPZF8g7FjLALx1Fks-Ge97k'
   : 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InhoaGhkcHVxdnluamRub3dpbGZkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3Mjk0NTcsImV4cCI6MjExMjMwNTQ1N30.4srP61ea3qOTlNUWLo-0HFmqVs268agJrGvqdkG2EZI';
-if (!LIVE) document.addEventListener('DOMContentLoaded', () => document.body.insertAdjacentHTML('afterbegin', '<div class="staging">نسخة تجربة · البيانات هنا مش بيانات المصنع الحقيقية</div>'));
+if (!LIVE) document.addEventListener('DOMContentLoaded', () => document.body.insertAdjacentHTML('afterbegin', '<div class="staging">نسخة تجربة · أي حاجة تسجلها هنا مش بتوصل للسيستم الحقيقي</div>'));
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
 const $ = id => document.getElementById(id);
@@ -233,6 +235,7 @@ async function vAttendance() {
 }
 function drawAttForm(rows) {
   const f = $('aForm'), r = S.edit ? rows.find(x => x.id === S.edit) : null;
+  if (!r && !can('attendance', 'add')) { f.innerHTML = '<p class="hint">تقدر تعدّل بس: دوس "تعديل" على سطر من الجدول.</p>'; return; }
   const done = {}; rows.forEach(x => done[x.worker_id] = 1);
   const ws = S.ref.workers.filter(x => x.active_status !== 'متوقف' || (r && r.worker_id === x.id));
   f.innerHTML = '<h2>' + (r ? 'تعديل حضور' : 'تسجيل حضور') + '</h2><p class="hint">من جهاز البصمة. الساعات بعد ' + OT + ' ساعات في اليوم بتتحسب سهر بنفس سعر الساعة.</p>' +
@@ -290,6 +293,7 @@ async function vProduction() {
 }
 function drawLogForm(rows) {
   const f = $('pForm'), r = S.edit ? rows.find(x => x.id === S.edit) : null;
+  if (!r && !can('production', 'add')) { f.innerHTML = '<p class="hint">تقدر تعدّل بس: دوس "تعديل" على سطر من الجدول.</p>'; return; }
   const ws = S.ref.workers.filter(x => x.active_status !== 'متوقف' || (r && r.worker_id === x.id));
   const saved = mem('pM');
   const mSel = r ? (r.model_id || '') : (saved !== null && (saved === '' || byId(S.ref.models, saved)) ? saved : ((S.ref.models[0] || {}).id || ''));
@@ -503,7 +507,8 @@ function drawOrder(o) {
     (!mst.length ? '<p class="hint">الموديل ده لسه مالوش مراحل، فمفيش سعر مراحل يتحسب.</p>' : unpriced ? '<p class="hint">' + unpriced + ' مرحلة من ' + mst.length + ' لسه مالهاش سعر.</p>' : '');
   if (can('orders', 'edit')) h += '<div class="row2"><div class="fld"><label for="oSt">الحالة</label><select id="oSt">' + STATUSES.map(s => opt(s, s, s === o.status)).join('') + '</select></div>' +
     '<div class="fld"><label for="oDue">تاريخ التسليم</label><input type="date" id="oDue" value="' + esc(o.due_date || '') + '"></div></div>' +
-    '<div class="acts"><button class="ghost" id="oUpd">حفظ الحالة والتاريخ</button>' + (can('orders', 'delete') ? '<button class="danger" id="oDel">حذف</button>' : '') + '</div>';
+    '<div class="acts"><button class="ghost" id="oUpd">حفظ الحالة والتاريخ</button></div>';
+  if (can('orders', 'delete')) h += '<div class="acts"><button class="danger" id="oDel">حذف الأمر</button></div>';
   h += '<h3 style="margin-top:22px">اللوازم: المطلوب والمستلم من العميل</h3>';
   h += t.mats.length ? table(t.mats, [['الخامة', x => x.m.name], ['للقطعة', x => fmt(x.m.quantity_per_piece, 4) + ' ' + (x.m.unit || ''), 1], ['المطلوب', x => fmt(x.req) + ' ' + (x.m.unit || ''), 1],
     ['المستلم', x => fmt(x.rec) + ' ' + (x.m.unit || ''), 1], ['الفرق', x => x.short > 0.0001 ? 'ناقص ' + fmt(x.short) : x.short < -0.0001 ? 'زيادة ' + fmt(-x.short) : 'كامل', 1]])
@@ -551,7 +556,7 @@ const ENT = {
     title: r => (r.display_order ? r.display_order + '. ' : '') + r.name, sub: r => [r.dept, r.is_support ? 'مساعدة' : ''].filter(Boolean).join(' · '), num: r => +r.price_per_piece ? fmt(r.price_per_piece) + ' ج/قطعة' : ''},
   models: {t: 'الموديلات', one: 'موديل', w: ['owner', 'manager'], d: ['owner', 'manager'],
     f: [['code', 'كود الموديل', 'text'], ['name', 'اسم الموديل', 'text', 1], ['client_id', 'العميل', 'ref:clients'], ['price_per_piece', 'سعر التصنيع للقطعة (جنيه)', 'number', 1, 'money']],
-    title: r => r.name + (r.code ? ' (' + r.code + ')' : ''), sub: r => ((byId(S.ref.clients, r.client_id) || {}).name || '') + ' · ' + S.ref.stages.filter(s => s.model_id === r.id).length + ' مرحلة بمجموع ' + fmt(S.ref.stages.filter(s => s.model_id === r.id).reduce((x, s) => x + (+s.price_per_piece || 0), 0)) + ' ج · ' + S.ref.materials.filter(m => m.model_id === r.id).length + ' لوازم', num: r => can('money') ? fmt(r.price_per_piece) + ' ج' : ''},
+    title: r => r.name + (r.code ? ' (' + r.code + ')' : ''), sub: r => ((byId(S.ref.clients, r.client_id) || {}).name || '') + ' · ' + S.ref.stages.filter(s => s.model_id === r.id).length + ' مرحلة بمجموع ' + fmt(S.ref.stages.filter(s => s.model_id === r.id).reduce((x, s) => x + (+s.price_per_piece || 0), 0)) + ' ج · ' + S.ref.materials.filter(m => m.model_id === r.id).length + ' لوازم', num: r => canMoney() ? fmt(r.price_per_piece) + ' ج' : ''},
   materials: {t: 'لوازم الموديل', one: 'لازمة', w: ['owner', 'manager', 'supervisor'], d: ['owner', 'manager'], byModel: 1,
     f: [['model_id', 'الموديل', 'ref:models', 1], ['name', 'اسم الخامة / اللازمة', 'text', 1], ['quantity_per_piece', 'الكمية للقطعة الواحدة', 'number', 1], ['unit', 'الوحدة (متر، قطعة، سم…)', 'text'], ['notes', 'ملاحظات', 'text']],
     title: r => r.name, sub: r => r.notes || '', num: r => fmt(r.quantity_per_piece, 4) + ' ' + (r.unit || '')},
@@ -560,7 +565,7 @@ const ENT = {
     title: r => r.name, sub: r => [r.phone, r.notes].filter(Boolean).join(' · '), num: () => ''},
   assets: {t: 'الأصول', one: 'أصل', w: ['owner', 'manager'], d: ['owner', 'manager'], r: ['owner', 'manager', 'accountant', 'viewer'],
     f: [['code', 'كود الأصل', 'text'], ['name', 'اسم الأصل', 'text', 1], ['category', 'النوع', 'select:ACATS'], ['purchase_date', 'تاريخ الشراء', 'date'], ['cost', 'التكلفة (جنيه)', 'number', 0, 'money'], ['status', 'الحالة', 'select:ASTATES'], ['notes', 'المكان / ملاحظات', 'text']],
-    title: r => r.name + (r.code ? ' (' + r.code + ')' : ''), sub: r => [r.category, r.status, r.purchase_date ? 'شراء ' + r.purchase_date : '', r.notes].filter(Boolean).join(' · '), num: r => can('money') ? fmt(r.cost) + ' ج' : ''}
+    title: r => r.name + (r.code ? ' (' + r.code + ')' : ''), sub: r => [r.category, r.status, r.purchase_date ? 'شراء ' + r.purchase_date : '', r.notes].filter(Boolean).join(' · '), num: r => canMoney() ? fmt(r.cost) + ' ج' : ''}
 };
 const LISTS = {DEPTS, ACTIVE: ['شغال', 'متوقف'], ACATS: ['ماكينة', 'قوالب وأدوات', 'أثاث ومكاتب', 'أجهزة', 'مركبات', 'أخرى'], ASTATES: ['شغال', 'صيانة', 'خارج الخدمة', 'مباع']};
 const entVisible = k => k === 'users' ? isOwner() : can(k);
@@ -607,6 +612,7 @@ function drawDataForm(rows, canW) {
   const e = ENT[S.ent], f = $('dForm');
   if (!canW) { f.innerHTML = '<h2>' + esc(e.t) + '</h2><p class="hint">دورك يشوف ' + esc(e.t) + ' بس، من غير إضافة أو تعديل.</p>'; return; }
   const r = S.edit ? byId(S.ref[S.ent], S.edit) : null;
+  if (!r && !can(S.ent, 'add')) { f.innerHTML = '<p class="hint">تقدر تعدّل بس: دوس "تعديل" على سطر من الجدول.</p>'; return; }
   const money = canMoney() || (S.ent === 'workers' && can('workers', 'edit'));
   const defs = {};
   if (!r) {
@@ -858,6 +864,7 @@ function drawMoneyEntity(k) {
 }
 function drawMoneyForm(k, r) {
   const F = MF[k], f = $('mForm');
+  if (!r && !can(k, 'add')) { f.innerHTML = '<p class="hint">تقدر تعدّل بس: دوس "تعديل" على سطر من الجدول.</p>'; return; }
   const val = key => r ? (r[key] ?? '') : (key === F.date ? today() : key === 'method' ? 'نقدي' : '');
   f.innerHTML = '<h2>' + (r ? 'تعديل ' : 'تسجيل ') + esc(F.one) + '</h2><p class="hint">' + esc(F.hint) + '</p>' + F.f.map(([key, l, t, req]) => {
     const id = 'm_' + key, lab = '<label for="' + id + '">' + esc(l) + (req ? ' *' : '') + '</label>';
@@ -1067,7 +1074,11 @@ async function drawPerms(u) {
     $('pGrid').innerHTML = '<div class="tw"><table class="perm"><thead><tr><th>الصفحة</th>' + CarryPerms.ACTIONS.map(a => '<th>' + ACT_AR[a] + '</th>').join('') + '</tr></thead><tbody>' +
       RES.map(x => '<tr><td>' + esc(x.label) + '</td>' + CarryPerms.ACTIONS.map(a => '<td>' + (x.actions.includes(a) ? box(x.resource, a, cur[x.resource] && cur[x.resource]['can_' + a], ro && a !== 'view') : '') + '</td>').join('') + '</tr>').join('') +
       '</tbody></table></div>';
-    $('pGrid').querySelectorAll('input').forEach(i => i.onchange = () => { const x = cur[i.dataset.r] || (cur[i.dataset.r] = {resource: i.dataset.r}); x['can_' + i.dataset.a] = i.checked; });
+    // any action needs view; taking view away takes the rest away
+    $('pGrid').querySelectorAll('input').forEach(i => i.onchange = () => { const x = cur[i.dataset.r] || (cur[i.dataset.r] = {resource: i.dataset.r}); x['can_' + i.dataset.a] = i.checked;
+      if (i.dataset.a !== 'view' && i.checked) x.can_view = true;
+      if (i.dataset.a === 'view' && !i.checked) x.can_add = x.can_edit = x.can_delete = false;
+      draw(); });
   };
   f.innerHTML = '<h2>صلاحيات <span dir="ltr">' + esc(u.email) + '</span></h2>' +
     '<p class="hint">اختار كل صفحة يشوفها، ولو يقدر يضيف أو يعدّل أو يمسح فيها. التغيير بيتطبق في الداتابيز على طول، وعنده بعد ما يحدّث الصفحة.</p>' +
